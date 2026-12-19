@@ -104,6 +104,15 @@ class FakeEvent:
     def get_result(self):
         return self.result
 
+    def get_sender_name(self):
+        return "测试用户"
+
+    def get_sender_id(self):
+        return "123"
+
+    def _outline_chain(self, chain):
+        return "".join(getattr(component, "text", str(component)) for component in chain)
+
 
 class FakeContext:
     def __init__(self, fail_at=None, providers=None, using_provider=None):
@@ -407,6 +416,33 @@ class TestHook(unittest.TestCase):
         self.assertEqual(
             all_messages[1], "这边很冷，主人记得穿厚点，出门要小心路滑喵。"
         )
+
+    def test_prepare_to_send_logged_for_each_segment(self):
+        ctx = FakeContext()
+        plugin = make_plugin(
+            ctx,
+            split_by_sections=False,
+            split_min_total_chars=1,
+            split_max_segments=8,
+            split_delay_min_ms=0,
+            split_delay_max_ms=0,
+        )
+        text = "第一段内容。\n\n第二段内容。\n\n第三段内容。"
+        result = FakeResult(text)
+        with mock.patch.object(mod.logger, "info") as info:
+            run_hook(plugin, FakeEvent(result))
+        self.assertEqual(len(ctx.sent), 2)
+        logs = [
+            str(call.args[0])
+            for call in info.call_args_list
+            if call.args and "Prepare to send" in str(call.args[0])
+        ]
+        self.assertEqual(len(logs), 2)
+        self.assertIn("测试用户/123", logs[0])
+        self.assertTrue(logs[0].endswith("第一段内容。"))
+        self.assertTrue(logs[1].endswith("第二段内容。"))
+        # 最后一段由 AstrBot RespondStage 负责打印，插件本身不重复打印
+        self.assertFalse(any("第三段内容" in log for log in logs))
 
     def test_token_usage_values_from_token_usage_object(self):
         usage = types.SimpleNamespace(input_other=196, input_cached=4, output=42)

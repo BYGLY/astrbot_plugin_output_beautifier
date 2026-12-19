@@ -48,7 +48,7 @@ jobs:
           schema = json.loads((root / "_conf_schema.json").read_text(encoding="utf-8"))
 
           assert metadata["name"] == "astrbot_plugin_output_beautifier"
-          assert metadata["version"] == "1.5.2"
+          assert metadata["version"] == "1.5.3"
           assert metadata["repo"] == "https://github.com/BYGLY/astrbot_plugin_output_beautifier"
           assert metadata["category"] == "utility"
           assert "aiocqhttp" in metadata["support_platforms"]

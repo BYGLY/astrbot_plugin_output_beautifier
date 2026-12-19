@@ -2,6 +2,14 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 1.5.3 — 2026-12-19
+
+- 修复分段发送日志只有最后一段出现 `Prepare to send` 的问题：
+  - 前 N-1 段由插件通过 `context.send_message` 主动发送，不会经过 AstrBot `RespondStage`，现在由插件补打同格式日志：`Prepare to send - 发送者名称/发送者ID: 分段文本`；
+  - 最后一段仍由 AstrBot 正常打印，插件不重复打印；因此每条分段都会有一条 `Prepare to send` 日志；
+  - 使用与 AstrBot 相同的 `event._outline_chain()` 大纲和 `category=user_chat`；只补打主动发送的分段，无 context/回退单条时不重复。
+- 新增分段发送日志测试，测试总数 116 项。
+
 ## 1.5.2 — 2026-12-19
 
 - 使用润色模型时打印 token 消耗日志（INFO）：

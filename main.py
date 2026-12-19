@@ -44,7 +44,7 @@ except ImportError:  # 方便直接作为脚本/测试模块加载
         split_messages,
     )
 
-PLUGIN_VERSION = "1.5.2"
+PLUGIN_VERSION = "1.5.3"
 
 # LLM 润色：只发一次、无历史上下文、输入/输出都尽量短。
 LLM_POLISH_SYSTEM_PROMPT = (
@@ -428,6 +428,39 @@ class OutputBeautifier(Star):
                 raw_text = ""
         return _sanitize_llm_polish_output(raw_text, cleaned)
 
+    def _log_prepare_to_send(
+        self, event: AstrMessageEvent, chain: MessageChain
+    ) -> None:
+        """为主动发送的前 N-1 段打印与 AstrBot RespondStage 相同格式的日志。
+
+        AstrBot 只在最后一段经过正常回复流程时打印一次 “Prepare to send”；
+        前面的分段由本插件通过 context.send_message 主动发送，不会经过
+        RespondStage，因此这里补上同样的日志（含发送者与消息大纲）。
+        """
+        outline = ""
+        try:
+            outline_fn = getattr(event, "_outline_chain", None)
+            if callable(outline_fn):
+                outline = outline_fn(chain.chain)
+            else:
+                outline = "".join(
+                    getattr(component, "text", "") for component in chain.chain
+                )
+        except Exception:  # noqa: BLE001
+            outline = "".join(
+                getattr(component, "text", "") for component in chain.chain
+            )
+        try:
+            sender_name = event.get_sender_name()
+            sender_id = event.get_sender_id()
+        except Exception:  # noqa: BLE001
+            sender_name = ""
+            sender_id = ""
+        logger.info(
+            f"Prepare to send - {sender_name}/{sender_id}: {outline}",
+            extra={"category": "user_chat"},
+        )
+
     async def _send_preceding(
         self,
         event: AstrMessageEvent,
@@ -450,9 +483,11 @@ class OutputBeautifier(Star):
         sent = 0
         try:
             for segment in segments[:-1]:
-                await self.context.send_message(
-                    umo, MessageChain(chain=[Plain(segment)])
-                )
+                chain = MessageChain(chain=[Plain(segment)])
+                # 主动发送的分段不会经过 RespondStage，补打相同的发送日志，
+                # 让每条分段都有一条 “Prepare to send”；最后一段由框架打印。
+                self._log_prepare_to_send(event, chain)
+                await self.context.send_message(umo, chain)
                 sent += 1
                 # 每发完一段都重新按该段字数抽随机间隔；最后一段由 AstrBot
                 # 紧接着发送，因此这里最后抽出的间隔正好作为
