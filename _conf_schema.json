@@ -83,17 +83,23 @@
     "type": "bool",
     "default": true
   },
-  "split_paragraphs": {
-    "description": "优先按空行分段；默认每个段落独立成条，过长段落再按句子/逗号拆",
+  "split_by_sections": {
+    "description": "按标题/章节逻辑分段（推荐）",
     "type": "bool",
     "default": true,
-    "hint": "关闭后只按句子/换行拆分，不再优先按段落"
+    "hint": "开启后：标题和下面的条目/解释归为同一节，介绍、解释、引用资料、列表不会被按字数切碎；只有单个章节超过“每个分段最大字符数”时才继续拆。关闭后使用旧的按长度分段行为"
+  },
+  "split_paragraphs": {
+    "description": "按空行分段（旧的按长度模式使用）",
+    "type": "bool",
+    "default": true,
+    "hint": "开启“按标题/章节逻辑分段”时由章节规则决定；关闭按章节分段后，默认每个空行段落独立成条"
   },
   "merge_short_headings": {
     "description": "把短标题/引导语和下一段合并（旧行为）",
     "type": "bool",
     "default": false,
-    "hint": "默认关闭，每个段落独立成条；如果觉得标题/引导语单独一条太碎，可以开启"
+    "hint": "默认关闭；开启后会把独立的短标题/引导语粘到下一节。通常保持关闭，第一段开场白才会和“基本盘”等章节分开"
   },
   "split_min_total_chars": {
     "description": "回复少于多少字符时不自动分段",
@@ -106,15 +112,15 @@
     }
   },
   "split_target_chars": {
-    "description": "每个分段的目标字符数",
+    "description": "单个分段/章节的最大目标字符数",
     "type": "int",
-    "default": 80,
+    "default": 500,
     "slider": {
       "min": 40,
-      "max": 500,
+      "max": 2000,
       "step": 10
     },
-    "hint": "越长越少分段；越短越细碎。超长单句会优先在逗号/分号处拆；代码块、URL 等不可拆内容可能使分段略长"
+    "hint": "按章节分段时，章节不超过此值会整段保留；只有超长章节才按段落/句子/逗号继续拆。介绍、解释、引用资料等一般会整段保留"
   },
   "split_max_segments": {
     "description": "一次回复最多拆成多少条消息",

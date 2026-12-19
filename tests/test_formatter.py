@@ -235,23 +235,40 @@ class TestSplit(unittest.TestCase):
     def test_short_not_split(self):
         self.assertEqual(split_messages("短回复，不拆分。"), ["短回复，不拆分。"])
 
-    def test_two_paragraphs(self):
+    def test_narrative_paragraphs_stay_together_by_default(self):
         text = (
             "第一段内容比较短。\n\n"
             "第二段内容也比较短，但是两段加起来超过六十字了吧？这样应该会被分成两条消息发送出去，看起来更舒服。"
         )
-        segments = split_messages(text)
+        # 默认按章节/内容逻辑：连续的解释性段落不再按 80 字乱切
+        self.assertEqual(split_messages(text), [text])
+
+    def test_two_paragraphs_length_mode(self):
+        text = (
+            "第一段内容比较短。\n\n"
+            "第二段内容也比较短，但是两段加起来超过六十字了吧？这样应该会被分成两条消息发送出去，看起来更舒服。"
+        )
+        segments = split_messages(text, {"split_by_sections": False})
         self.assertEqual(len(segments), 2)
         self.assertEqual("\n\n".join(segments), text)
 
     def test_long_paragraph_sentences(self):
         sentence = "这是第一句话，包含一些内容。这是第二句话，也包含一些内容！这是第三句话，继续补充信息？这是第四句话，用来让段落变得足够长。"
         text = sentence + sentence
-        segments = split_messages(text)
+        # 单段超过目标长度时才继续按句子拆
+        segments = split_messages(text, {"split_target_chars": 80})
         self.assertGreaterEqual(len(segments), 2)
         self.assertEqual("".join(segments), text)
         for seg in segments:
             self.assertLessEqual(len(seg), 80)
+
+    def test_long_explanation_kept_whole_by_default(self):
+        # 纯解释性长文（无标题/列表）默认整段保留，不再切碎
+        text = (
+            "出处：2024年3月11日，主播参加“仙术杯”第五届（集成战略肉鸽比赛），"
+            "在第三层关底暴毙，结算只有325分喵，低得离谱，于是“325”就成了梗了喵。"
+        )
+        self.assertEqual(split_messages(beautify_text(text)), [text])
 
     def test_code_block_not_split(self):
         text = (
@@ -260,18 +277,19 @@ class TestSplit(unittest.TestCase):
             "然后解释一下代码的作用，这是一段比较长的解释文字。它应该被单独分成一条消息，而不是被拆开。"
         )
         segments = split_messages(text)
-        # 默认每个段落独立成条：引导语 / 代码块 / 解释
-        self.assertEqual(len(segments), 3)
+        # 开场白独立一条；代码块与它的解释归入同一节，代码完整保留
+        self.assertEqual(len(segments), 2)
         code_segment = next(seg for seg in segments if "```python" in seg)
         self.assertIn("for i in range(10):", code_segment)
         self.assertIn("    print(i)", code_segment)
-        self.assertTrue(code_segment.rstrip().endswith("```"))
+        self.assertIn("```\n\n然后解释一下代码的作用", code_segment)
         self.assertEqual(segments[0], "先看这段代码：")
+        self.assertIn("解释一下代码的作用", code_segment)
 
     def test_url_never_split(self):
         sentence = "访问 https://example.com/very/long/path?with=query&and=more 获取更多信息。"
         text = sentence * 3
-        segments = split_messages(text)
+        segments = split_messages(text, {"split_target_chars": 80})
         self.assertEqual(len(segments), 3)
         for seg in segments:
             self.assertIn("https://example.com/very/long/path?with=query&and=more", seg)
@@ -313,12 +331,15 @@ class TestSplit(unittest.TestCase):
         self.assertGreaterEqual(len(segments), 2)
         self.assertEqual(segments[0], "喵~“325”是《明日方舟》圈的翻车梗喵🐱")
 
-    def test_long_explanation_split_by_sentence_or_comma(self):
+    def test_long_explanation_split_when_over_target(self):
         text = (
             "用法：谁翻车、低分、拉胯，就刷“325”；还有“苦也，这也言周”（ZC姓周）、"
             "“325大学”（凌晨3:25）这些衍生词喵；官方还专门给能天使模组加了325点血来玩梗喵🐱"
         )
-        segments = split_messages(beautify_text(text))
+        # 默认 300 字以内整段保留
+        self.assertEqual(split_messages(beautify_text(text)), [text])
+        # 单个章节超过目标长度时才继续拆
+        segments = split_messages(beautify_text(text), {"split_target_chars": 80})
         self.assertGreaterEqual(len(segments), 2)
         self.assertEqual("".join(segments), text)
         for seg in segments:
@@ -330,14 +351,16 @@ class TestSplit(unittest.TestCase):
             "否则会看起来很累，所以应该优先在逗号处断开，而不是把词从中间硬切开，"
             "这样才能保证每条消息读起来都比较自然舒服。"
         )
-        segments = split_messages(text)
+        segments = split_messages(text, {"split_target_chars": 80})
         self.assertGreaterEqual(len(segments), 2)
         self.assertEqual("".join(segments), text)
         self.assertTrue(segments[0].endswith(("，", ",", "；", ";", "、", "：", ":")))
 
     def test_max_segments(self):
         text = "\n\n".join(f"这是第{i}段，内容足够长，用来测试分段合并逻辑。" for i in range(1, 11))
-        segments = split_messages(text, {"split_max_segments": 3})
+        segments = split_messages(
+            text, {"split_by_sections": False, "split_max_segments": 3}
+        )
         self.assertEqual(len(segments), 3)
         self.assertEqual("\n\n".join(segments), text)
 
@@ -354,6 +377,49 @@ class TestSplit(unittest.TestCase):
         segments = split_messages(text, {"split_paragraphs": False})
         self.assertEqual(segments, [text])
 
+    def test_sections_split_at_headings_and_keep_bullets(self):
+        text = (
+            "喵~好啦，人家认真讲一遍喵📖\n"
+            "### 基本盘\n"
+            "- 开发商：鹰角网络\n"
+            "- 类型：策略塔防\n\n"
+            "### 世界观（泰拉大陆）\n"
+            "- 世界叫泰拉\n"
+            "- 神秘的源石\n\n"
+            "- 玩家是罗德岛的博士\n"
+            "- 主要势力：整合运动\n\n"
+            "### 玩法\n"
+            "- 关卡里部署干员\n"
+            "- 8大职业\n"
+        )
+        segments = split_messages(beautify_text(text))
+        self.assertEqual(len(segments), 4)
+        self.assertEqual(segments[0], "喵~好啦，人家认真讲一遍喵📖")
+        self.assertTrue(segments[1].startswith("基本盘\n- 开发商：鹰角网络"))
+        self.assertIn("- 类型：策略塔防", segments[1])
+        self.assertTrue(segments[2].startswith("世界观（泰拉大陆）\n- 世界叫泰拉"))
+        self.assertIn("- 神秘的源石", segments[2])
+        self.assertIn("- 玩家是罗德岛的博士", segments[2])
+        self.assertIn("- 主要势力：整合运动", segments[2])
+        self.assertTrue(segments[3].startswith("玩法\n- 关卡里部署干员"))
+        self.assertIn("- 8大职业", segments[3])
+
+    def test_narrative_after_bullets_starts_new_section(self):
+        text = (
+            "### 基本盘\n"
+            "- 项目一\n"
+            "- 项目二\n\n"
+            "以上就是基本介绍，希望有帮助。\n\n"
+            "如果还想了解其他内容，可以继续问我。"
+        )
+        segments = split_messages(
+            beautify_text(text), {"split_min_total_chars": 10}
+        )
+        self.assertEqual(len(segments), 2)
+        self.assertTrue(segments[0].startswith("基本盘\n- 项目一"))
+        self.assertIn("以上就是基本介绍", segments[1])
+        self.assertIn("如果还想了解其他内容", segments[1])
+
     def test_options_normalization(self):
         opts = normalize_options({"split_target_chars": 1, "split_max_segments": 999})
         self.assertEqual(opts["split_target_chars"], 40)
@@ -361,11 +427,15 @@ class TestSplit(unittest.TestCase):
         self.assertTrue(opts["split_enabled"])
         self.assertEqual(opts["split_min_total_chars"], 60)
         self.assertFalse(opts["merge_short_headings"])
+        self.assertTrue(opts["split_by_sections"])
         self.assertTrue(opts["replace_enabled"])
         self.assertEqual(opts["replace_rules"], [])
         self.assertEqual(opts["split_target_chars"], 40)
-        self.assertEqual(normalize_options()["split_target_chars"], 80)
+        self.assertEqual(normalize_options()["split_target_chars"], 500)
         self.assertEqual(normalize_options()["split_max_segments"], 8)
+        self.assertEqual(
+            normalize_options({"split_target_chars": 5000})["split_target_chars"], 2000
+        )
 
     def test_delay_range_normalization(self):
         opts = normalize_options({"split_delay_min_ms": 800, "split_delay_max_ms": 300})

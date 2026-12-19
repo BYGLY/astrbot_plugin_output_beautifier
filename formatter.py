@@ -41,9 +41,10 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     "normalize_whitespace": True,
     "split_enabled": True,
     "split_paragraphs": True,
+    "split_by_sections": True,
     "merge_short_headings": False,
     "split_min_total_chars": 60,
-    "split_target_chars": 80,
+    "split_target_chars": 500,
     "split_max_segments": 8,
     "split_delay_by_chars": True,
     "split_delay_per_char_min_ms": 40,
@@ -58,6 +59,8 @@ DEFAULT_OPTIONS: dict[str, Any] = {
 MAX_SPLIT_DELAY_MS = 60000
 # 每字间隔的安全上限（毫秒）。
 MAX_PER_CHAR_DELAY_MS = 1000
+# 单个分段/章节的最大目标长度，避免超长回复一次发不完。
+MAX_SPLIT_TARGET_CHARS = 2000
 
 
 def _as_bool(value: Any, default: bool) -> bool:
@@ -91,7 +94,9 @@ def normalize_options(options: dict[str, Any] | None = None) -> dict[str, Any]:
         else:
             result[key] = raw[key]
     result["split_min_total_chars"] = max(0, min(500, int(result["split_min_total_chars"])))
-    result["split_target_chars"] = max(40, min(500, int(result["split_target_chars"])))
+    result["split_target_chars"] = max(
+        40, min(MAX_SPLIT_TARGET_CHARS, int(result["split_target_chars"]))
+    )
     result["split_max_segments"] = max(1, min(20, int(result["split_max_segments"])))
 
     # 兼容旧版 split_delay_ms：未显式提供新范围时，把旧固定间隔当作 min=max。
@@ -580,6 +585,80 @@ def _looks_like_heading(block: str) -> bool:
     return True
 
 
+_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+•]\s+|\d+[.)、]\s+|>\s*|\|)")
+
+
+def _group_sections(protected: str) -> list[str]:
+    """按“标题 + 条目/解释”的逻辑章节分组，而不是按字数乱切。
+
+    规则：
+    - 短标题/引导语行开始新章节；
+    - 标题后的列表条目（可跨空行）全部归入该章节；
+    - 第一段若是引导语，永远独立成条，不粘到后面的“基本盘”等章节；
+    - 列表结束后的解释/总结段落另起一节；连续的说明段落归入同一节；
+    - 标题后直接跟说明（非列表）时，非首节会归入该标题章节。
+
+    输入是已经替换成占位符（代码/URL 等）的文本。
+    """
+    sections: list[str] = []
+    current: list[str] = []
+    heading_only = False
+    has_list = False
+
+    def finish() -> None:
+        nonlocal current, heading_only, has_list
+        if current:
+            text = "\n".join(current).strip("\n")
+            if text.strip():
+                sections.append(text)
+        current = []
+        heading_only = False
+        has_list = False
+
+    for raw_line in protected.split("\n"):
+        line = raw_line.rstrip()
+        stripped = line.strip()
+        if not stripped:
+            if current:
+                current.append("")
+            continue
+
+        is_list = bool(_LIST_ITEM_RE.match(stripped))
+        is_heading = (not is_list) and _looks_like_heading(stripped)
+
+        start_new = False
+        if not current:
+            start_new = True
+        elif is_heading:
+            start_new = True
+        elif is_list:
+            start_new = False
+        else:
+            # 非列表、非标题：说明/解释/总结段落
+            if heading_only:
+                # 首节是“喵~...”这类开场白时，后面的解释另起一条；
+                # 非首节的标题直接跟说明时，说明属于该标题。
+                start_new = not sections
+            elif has_list:
+                start_new = True
+            else:
+                start_new = False
+
+        if start_new:
+            finish()
+
+        current.append(line)
+        if is_heading:
+            heading_only = True
+        else:
+            heading_only = False
+        if is_list:
+            has_list = True
+
+    finish()
+    return sections
+
+
 def _merge_to_limit(chunks: list[str], spans: list[str], max_segments: int) -> list[str]:
     while len(chunks) > max_segments:
         best = min(
@@ -609,14 +688,26 @@ def split_messages(
     target = opts["split_target_chars"]
     protected, spans = _protect(text, strip_inline_code=False)
 
-    if opts["split_paragraphs"]:
+    if opts["split_paragraphs"] and opts["split_by_sections"]:
+        # 章节模式：按标题/条目/解释的逻辑结构分段，保留完整介绍/解释/引用资料。
+        sections = _group_sections(protected)
+        if opts["merge_short_headings"]:
+            merged_sections: list[str] = []
+            for section in sections:
+                if merged_sections and _looks_like_heading(merged_sections[-1]):
+                    merged_sections[-1] = merged_sections[-1] + "\n\n" + section
+                else:
+                    merged_sections.append(section)
+            sections = merged_sections
+        blocks = sections
+    elif opts["split_paragraphs"]:
         blocks = [
             block.strip()
             for block in re.split(r"\n[ \t]*\n+", protected)
             if block.strip()
         ]
-        # 默认每个段落独立成条；只有显式开启 merge_short_headings 时，
-        # 才把短标题/引导语和下一段合并（旧行为）。
+        # 旧的按长度模式：默认每个段落独立成条；只有显式开启
+        # merge_short_headings 时，才把短标题/引导语和下一段合并。
         if opts["merge_short_headings"]:
             merged_blocks: list[str] = []
             for block in blocks:

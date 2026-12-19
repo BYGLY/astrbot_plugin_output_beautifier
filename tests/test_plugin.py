@@ -134,9 +134,10 @@ DEFAULT_CONFIG = {
     "normalize_whitespace": True,
     "split_enabled": True,
     "split_paragraphs": True,
+    "split_by_sections": True,
     "merge_short_headings": False,
     "split_min_total_chars": 60,
-    "split_target_chars": 80,
+    "split_target_chars": 500,
     "split_max_segments": 8,
     "split_delay_by_chars": True,
     "split_delay_per_char_min_ms": 40,
@@ -167,7 +168,7 @@ class TestHook(unittest.TestCase):
 
     def test_long_text_split_and_send(self):
         ctx = FakeContext()
-        plugin = make_plugin(ctx)
+        plugin = make_plugin(ctx, split_by_sections=False)
         text = (
             "第一段内容比较短。\n\n"
             "第二段内容也比较短，但是两段加起来超过六十字了吧？这样应该会被分成两条消息发送出去，看起来更舒服。"
@@ -180,10 +181,53 @@ class TestHook(unittest.TestCase):
         combined = ctx.sent[0][0] + "\n\n" + result.chain[0].text
         self.assertEqual(combined, text)
 
+    def test_section_mode_groups_screenshot_sections(self):
+        ctx = FakeContext()
+        plugin = make_plugin(ctx, split_min_total_chars=10)
+        text = (
+            "喵~好啦，人家认真讲一遍喵📖\n"
+            "### 基本盘\n"
+            "- 开发商：鹰角网络，2019年5月1日国服公测喵\n"
+            "- 类型：策略塔防 + 卡牌养成 + 重剧情喵\n\n"
+            "### 世界观（泰拉大陆）\n"
+            "- 世界叫泰拉，有移动城市、天灾喵\n"
+            "- 神秘的源石既是能源，也会导致矿石病，感染者被歧视喵\n\n"
+            "- 玩家是罗德岛的博士，带阿米娅、凯尔希等干员四处行动喵\n"
+            "- 主要势力：整合运动、龙门、乌萨斯等喵\n\n"
+            "### 玩法\n"
+            "- 关卡里部署干员在格子地图上挡敌人，看朝向、挡数、技能时机喵\n"
+            "- 8大职业：先锋、近卫、重装、狙击、术师、医疗、辅助、特种喵\n\n"
+            "### 常驻/活动玩法\n"
+            "- 主线 + SideStory/故事集/插曲 + 限时活动喵\n"
+            "- 危机合约、集成战略、保全派驻、剿灭作战、基建喵\n\n"
+            "社区梗：前面说的 325、苦也这也言周 都是方舟圈的喵😺\n\n"
+            "想了解某一块（剧情/干员/入坑建议）人家再展开喵~🐰"
+        )
+        result = FakeResult(text)
+        run_hook(plugin, FakeEvent(result))
+        all_messages = [item[0] for item in ctx.sent] + [result.chain[0].text]
+        self.assertEqual(len(all_messages), 6)
+        self.assertEqual(all_messages[0], "喵~好啦，人家认真讲一遍喵📖")
+        self.assertTrue(all_messages[1].startswith("基本盘\n- 开发商"))
+        self.assertIn("- 类型：策略塔防", all_messages[1])
+        self.assertTrue(all_messages[2].startswith("世界观（泰拉大陆）\n- 世界叫泰拉"))
+        self.assertIn("- 玩家是罗德岛的博士", all_messages[2])
+        self.assertIn("- 主要势力：整合运动", all_messages[2])
+        self.assertTrue(all_messages[3].startswith("玩法\n- 关卡里部署干员"))
+        self.assertIn("- 8大职业", all_messages[3])
+        self.assertTrue(all_messages[4].startswith("常驻/活动玩法\n- 主线"))
+        self.assertIn("- 危机合约", all_messages[4])
+        self.assertTrue(all_messages[5].startswith("社区梗："))
+        self.assertIn("想了解某一块", all_messages[5])
+
     def test_delay_option_zero(self):
         ctx = FakeContext()
         plugin = make_plugin(
-            ctx, split_delay_min_ms=0, split_delay_max_ms=0, split_min_total_chars=10
+            ctx,
+            split_by_sections=False,
+            split_delay_min_ms=0,
+            split_delay_max_ms=0,
+            split_min_total_chars=10,
         )
         text = "\n\n".join(["第一段。", "第二段。", "第三段。"] * 3)
         result = FakeResult(text)
@@ -194,6 +238,7 @@ class TestHook(unittest.TestCase):
         ctx = FakeContext()
         plugin = make_plugin(
             ctx,
+            split_by_sections=False,
             split_delay_by_chars=True,
             split_delay_per_char_min_ms=40,
             split_delay_per_char_max_ms=100,
@@ -218,6 +263,7 @@ class TestHook(unittest.TestCase):
         ctx = FakeContext()
         plugin = make_plugin(
             ctx,
+            split_by_sections=False,
             split_delay_min_ms=100,
             split_delay_max_ms=700,
             split_min_total_chars=1,
@@ -250,6 +296,7 @@ class TestHook(unittest.TestCase):
         # 没有 min/max 时，旧 split_delay_ms 作为 min=max 使用
         plugin = make_plugin(
             ctx,
+            split_by_sections=False,
             split_delay_ms=150,
             split_min_total_chars=1,
         )
@@ -310,7 +357,7 @@ class TestHook(unittest.TestCase):
         self.assertEqual(result.chain[0].text, text)
 
     def test_no_context_falls_back_to_single_message(self):
-        plugin = make_plugin(None)
+        plugin = make_plugin(None, split_by_sections=False)
         text = "第一段。\n\n第二段内容比较长一些，应该被自动分段，但是这里没有 context 可以发送。" * 2
         result = FakeResult(text)
         run_hook(plugin, FakeEvent(result))
@@ -319,7 +366,7 @@ class TestHook(unittest.TestCase):
 
     def test_send_failure_falls_back_to_remaining(self):
         ctx = FakeContext(fail_at=0)
-        plugin = make_plugin(ctx)
+        plugin = make_plugin(ctx, split_by_sections=False)
         text = "第一段内容。\n\n第二段内容比较长，这里测试发送失败时的回退逻辑，不能丢失正文。" * 3
         result = FakeResult(text)
         run_hook(plugin, FakeEvent(result))
@@ -329,7 +376,7 @@ class TestHook(unittest.TestCase):
 
     def test_send_partial_failure_keeps_remaining(self):
         ctx = FakeContext(fail_at=1)
-        plugin = make_plugin(ctx, split_max_segments=4)
+        plugin = make_plugin(ctx, split_by_sections=False, split_max_segments=4)
         text = "\n\n".join(["第一段。", "第二段。", "第三段。", "第四段。"] * 3)
         result = FakeResult(text)
         run_hook(plugin, FakeEvent(result))
@@ -339,7 +386,7 @@ class TestHook(unittest.TestCase):
 
     def test_idempotent(self):
         ctx = FakeContext()
-        plugin = make_plugin(ctx)
+        plugin = make_plugin(ctx, split_by_sections=False)
         result = FakeResult('第一段。\n\n第二段内容比较长一些，应该被自动分段发送出去，看起来更舒服。' * 2)
         event = FakeEvent(result)
         run_hook(plugin, event)
@@ -387,7 +434,7 @@ class TestHook(unittest.TestCase):
 
     def test_replacement_in_split_messages(self):
         ctx = FakeContext()
-        plugin = make_plugin(ctx, split_min_total_chars=10)
+        plugin = make_plugin(ctx, split_by_sections=False, split_min_total_chars=10)
         text = "你好，今天过得怎么样？\n\n我很好，谢谢你的关心，主人！"
         result = FakeResult(text)
         run_hook(plugin, FakeEvent(result))

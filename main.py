@@ -39,7 +39,7 @@ except ImportError:  # 方便直接作为脚本/测试模块加载
         split_messages,
     )
 
-PLUGIN_VERSION = "1.1.4"
+PLUGIN_VERSION = "1.2.0"
 
 
 class OutputBeautifier(Star):
@@ -76,6 +76,7 @@ class OutputBeautifier(Star):
             "normalize_whitespace",
             "split_enabled",
             "split_paragraphs",
+            "split_by_sections",
             "merge_short_headings",
             "split_min_total_chars",
             "split_target_chars",
