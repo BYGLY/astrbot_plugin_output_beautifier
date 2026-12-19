@@ -126,26 +126,54 @@
       "step": 1
     }
   },
-  "split_delay_min_ms": {
-    "description": "分段发送之间的最小间隔（毫秒）",
+  "split_delay_by_chars": {
+    "description": "根据字数多少调整随机间隔",
+    "type": "bool",
+    "default": true,
+    "hint": "开启后：等待时间 ≈ 上一段字数 × 每字随机间隔（再限制在最短/最长间隔内），长段落等更久、短段落等更短；关闭后：直接在 [最短间隔, 最长间隔] 内随机"
+  },
+  "split_delay_per_char_min_ms": {
+    "description": "每字最小间隔（毫秒）",
     "type": "int",
-    "default": 2000,
+    "default": 40,
+    "slider": {
+      "min": 0,
+      "max": 1000,
+      "step": 10
+    },
+    "hint": "按字数模式使用。例如每字随机 40-100ms、上一段 60 字，则等待约 2.4-6 秒"
+  },
+  "split_delay_per_char_max_ms": {
+    "description": "每字最大间隔（毫秒）",
+    "type": "int",
+    "default": 100,
+    "slider": {
+      "min": 0,
+      "max": 1000,
+      "step": 10
+    },
+    "hint": "每发完一段都会重新随机取一个每字间隔；与每字最小值相等时该乘数固定"
+  },
+  "split_delay_min_ms": {
+    "description": "随机间隔下限（保底，毫秒）",
+    "type": "int",
+    "default": 1000,
     "slider": {
       "min": 0,
       "max": 60000,
       "step": 500
     },
-    "hint": "每发完一段都会在 [最小间隔, 最大间隔] 内重新随机取一个整数毫秒；两端包含；最长可设 60000ms（60 秒）"
+    "hint": "按字数算出的等待不会低于此值；关闭“根据字数”后作为随机区间的最小值；最长可设 60000ms（60 秒）"
   },
   "split_delay_max_ms": {
-    "description": "分段发送之间的最大间隔（毫秒）",
+    "description": "随机间隔上限（封顶，毫秒）",
     "type": "int",
-    "default": 10000,
+    "default": 30000,
     "slider": {
       "min": 0,
       "max": 60000,
       "step": 500
     },
-    "hint": "与最小间隔相等时退化为固定间隔；默认按真人节奏随机等待 2-10 秒，可设到最长 60 秒"
+    "hint": "按字数算出的等待不会高于此值；最长 60000ms（60 秒）；与最小值相等时退化为固定间隔"
   }
 }

@@ -138,6 +138,9 @@ DEFAULT_CONFIG = {
     "split_min_total_chars": 60,
     "split_target_chars": 80,
     "split_max_segments": 8,
+    "split_delay_by_chars": True,
+    "split_delay_per_char_min_ms": 40,
+    "split_delay_per_char_max_ms": 100,
     "split_delay_min_ms": 0,
     "split_delay_max_ms": 0,
 }
@@ -186,6 +189,30 @@ class TestHook(unittest.TestCase):
         result = FakeResult(text)
         run_hook(plugin, FakeEvent(result))
         self.assertGreater(len(ctx.sent), 0)
+
+    def test_random_delay_uses_segment_length(self):
+        ctx = FakeContext()
+        plugin = make_plugin(
+            ctx,
+            split_delay_by_chars=True,
+            split_delay_per_char_min_ms=40,
+            split_delay_per_char_max_ms=100,
+            split_delay_min_ms=0,
+            split_delay_max_ms=60000,
+            split_min_total_chars=1,
+        )
+        calls = []
+
+        def fake_pick(options, char_count=0):
+            calls.append(char_count)
+            return 0
+
+        text = "第一段。\n\n第二段。\n\n第三段。"
+        with mock.patch.object(mod, "pick_split_delay_ms", side_effect=fake_pick):
+            run_hook(plugin, FakeEvent(FakeResult(text)))
+        self.assertEqual(len(ctx.sent), 2)
+        # 每次按“刚发出的那一段”的字数取间隔
+        self.assertEqual(calls, [len("第一段。"), len("第二段。")])
 
     def test_random_delay_drawn_per_segment(self):
         ctx = FakeContext()

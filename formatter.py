@@ -45,14 +45,19 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     "split_min_total_chars": 60,
     "split_target_chars": 80,
     "split_max_segments": 8,
-    "split_delay_min_ms": 2000,
-    "split_delay_max_ms": 10000,
-    "split_delay_ms": 2000,  # 旧版固定间隔，仅作兼容回退
+    "split_delay_by_chars": True,
+    "split_delay_per_char_min_ms": 40,
+    "split_delay_per_char_max_ms": 100,
+    "split_delay_min_ms": 1000,
+    "split_delay_max_ms": 30000,
+    "split_delay_ms": 1000,  # 旧版固定间隔，仅作兼容回退
 }
 
 # 单段之间的最大可配置间隔：60 秒。
-# 真人节奏可以设到 3-10 秒甚至更久，不要限制在 3 秒内。
+# 真人节奏可以设到 10-30 秒甚至更久，不要限制在 3 秒内。
 MAX_SPLIT_DELAY_MS = 60000
+# 每字间隔的安全上限（毫秒）。
+MAX_PER_CHAR_DELAY_MS = 1000
 
 
 def _as_bool(value: Any, default: bool) -> bool:
@@ -106,22 +111,57 @@ def normalize_options(options: dict[str, Any] | None = None) -> dict[str, Any]:
         0, min(MAX_SPLIT_DELAY_MS, int(result["split_delay_ms"]))
     )
 
+    per_char_min = max(
+        0, min(MAX_PER_CHAR_DELAY_MS, int(result["split_delay_per_char_min_ms"]))
+    )
+    per_char_max = max(
+        0, min(MAX_PER_CHAR_DELAY_MS, int(result["split_delay_per_char_max_ms"]))
+    )
+    if per_char_max < per_char_min:
+        per_char_min, per_char_max = per_char_max, per_char_min
+    result["split_delay_per_char_min_ms"] = per_char_min
+    result["split_delay_per_char_max_ms"] = per_char_max
+
     if not isinstance(result["replace_rules"], (str, list, tuple)):
         result["replace_rules"] = str(result["replace_rules"] or "")
     return result
 
 
-def pick_split_delay_ms(options: dict[str, Any] | None = None) -> int:
-    """在 [split_delay_min_ms, split_delay_max_ms] 中随机取一个间隔。
+def pick_split_delay_ms(
+    options: dict[str, Any] | None = None,
+    char_count: int = 0,
+) -> int:
+    """根据字数随机取一个分段间隔。
 
-    区间两端都包含；min=max 时退化为固定间隔。每次调用独立取数。
+    按字数模式（split_delay_by_chars=true，默认）：
+      delay = 上一段字数 × randint(每字最小间隔, 每字最大间隔)
+      再夹到 [split_delay_min_ms, split_delay_max_ms]。
+
+    固定区间模式（split_delay_by_chars=false）：
+      直接在 [split_delay_min_ms, split_delay_max_ms] 内随机。
+
+    区间两端都包含；min=max 时退化为固定间隔；每次调用独立取数。
     """
     opts = normalize_options(options)
     low = int(opts["split_delay_min_ms"])
     high = int(opts["split_delay_max_ms"])
+    if high < low:
+        low, high = high, low
+
+    if opts["split_delay_by_chars"]:
+        per_low = int(opts["split_delay_per_char_min_ms"])
+        per_high = int(opts["split_delay_per_char_max_ms"])
+        if per_high < per_low:
+            per_low, per_high = per_high, per_low
+        per_char = (
+            per_low if per_high <= per_low else random.randint(per_low, per_high)
+        )
+        raw = max(0, int(char_count)) * per_char
+        return int(max(low, min(high, raw)))
+
     if high <= low:
         return low
-    return random.randint(low, high)
+    return int(random.randint(low, high))
 
 
 def _is_cjk(ch: str) -> bool:

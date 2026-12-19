@@ -371,12 +371,20 @@ class TestSplit(unittest.TestCase):
         opts = normalize_options({"split_delay_min_ms": 800, "split_delay_max_ms": 300})
         self.assertEqual(opts["split_delay_min_ms"], 300)
         self.assertEqual(opts["split_delay_max_ms"], 800)
-        self.assertEqual(normalize_options()["split_delay_min_ms"], 2000)
-        self.assertEqual(normalize_options()["split_delay_max_ms"], 10000)
+        defaults = normalize_options()
+        self.assertEqual(defaults["split_delay_min_ms"], 1000)
+        self.assertEqual(defaults["split_delay_max_ms"], 30000)
+        self.assertTrue(defaults["split_delay_by_chars"])
+        self.assertEqual(defaults["split_delay_per_char_min_ms"], 40)
+        self.assertEqual(defaults["split_delay_per_char_max_ms"], 100)
 
     def test_large_human_like_delay_range(self):
         opts = normalize_options(
-            {"split_delay_min_ms": 3000, "split_delay_max_ms": 15000}
+            {
+                "split_delay_by_chars": False,
+                "split_delay_min_ms": 3000,
+                "split_delay_max_ms": 15000,
+            }
         )
         self.assertEqual(opts["split_delay_min_ms"], 3000)
         self.assertEqual(opts["split_delay_max_ms"], 15000)
@@ -391,28 +399,68 @@ class TestSplit(unittest.TestCase):
         self.assertEqual(opts["split_delay_min_ms"], 5000)
         self.assertEqual(opts["split_delay_max_ms"], 60000)
 
-    def test_legacy_delay_becomes_fixed_range(self):
-        opts = normalize_options({"split_delay_ms": 123})
-        self.assertEqual(opts["split_delay_min_ms"], 123)
-        self.assertEqual(opts["split_delay_max_ms"], 123)
-        opts = normalize_options(
-            {"split_delay_ms": 123, "split_delay_min_ms": 300, "split_delay_max_ms": 600}
-        )
-        self.assertEqual(opts["split_delay_min_ms"], 300)
-        self.assertEqual(opts["split_delay_max_ms"], 600)
+    def test_pick_delay_by_char_count(self):
+        opts = {
+            "split_delay_by_chars": True,
+            "split_delay_per_char_min_ms": 40,
+            "split_delay_per_char_max_ms": 100,
+            "split_delay_min_ms": 0,
+            "split_delay_max_ms": 60000,
+        }
+        for _ in range(50):
+            short_delay = pick_split_delay_ms(opts, char_count=10)
+            self.assertGreaterEqual(short_delay, 400)
+            self.assertLessEqual(short_delay, 1000)
+            long_delay = pick_split_delay_ms(opts, char_count=100)
+            self.assertGreaterEqual(long_delay, 4000)
+            self.assertLessEqual(long_delay, 10000)
+        # 字数少时被保底夹住，字数多时被上限封顶
+        fixed = {
+            "split_delay_by_chars": True,
+            "split_delay_per_char_min_ms": 50,
+            "split_delay_per_char_max_ms": 50,
+            "split_delay_min_ms": 1000,
+            "split_delay_max_ms": 30000,
+        }
+        self.assertEqual(pick_split_delay_ms(fixed, char_count=10), 1000)
+        self.assertEqual(pick_split_delay_ms(fixed, char_count=100), 5000)
+        self.assertEqual(pick_split_delay_ms(fixed, char_count=1000), 30000)
+        self.assertEqual(pick_split_delay_ms(fixed, char_count=0), 1000)
 
-    def test_pick_delay_bounds(self):
+    def test_pick_delay_fixed_range_mode(self):
         for _ in range(100):
             delay = pick_split_delay_ms(
-                {"split_delay_min_ms": 100, "split_delay_max_ms": 300}
+                {
+                    "split_delay_by_chars": False,
+                    "split_delay_min_ms": 100,
+                    "split_delay_max_ms": 300,
+                }
             )
             self.assertGreaterEqual(delay, 100)
             self.assertLessEqual(delay, 300)
             self.assertIsInstance(delay, int)
         self.assertEqual(
-            pick_split_delay_ms({"split_delay_min_ms": 321, "split_delay_max_ms": 321}),
+            pick_split_delay_ms(
+                {
+                    "split_delay_by_chars": False,
+                    "split_delay_min_ms": 321,
+                    "split_delay_max_ms": 321,
+                }
+            ),
             321,
         )
+
+    def test_legacy_delay_becomes_fixed_range(self):
+        opts = normalize_options({"split_delay_ms": 123})
+        self.assertEqual(opts["split_delay_min_ms"], 123)
+        self.assertEqual(opts["split_delay_max_ms"], 123)
+        # min=max 时无论字数多少都固定为 123ms
+        self.assertEqual(pick_split_delay_ms(opts, char_count=1000), 123)
+        opts = normalize_options(
+            {"split_delay_ms": 123, "split_delay_min_ms": 300, "split_delay_max_ms": 600}
+        )
+        self.assertEqual(opts["split_delay_min_ms"], 300)
+        self.assertEqual(opts["split_delay_max_ms"], 600)
         self.assertEqual(pick_split_delay_ms({"split_delay_ms": 50}), 50)
 
 
