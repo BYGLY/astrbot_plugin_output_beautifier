@@ -40,7 +40,7 @@ except ImportError:  # 方便直接作为脚本/测试模块加载
         split_messages,
     )
 
-PLUGIN_VERSION = "1.3.0"
+PLUGIN_VERSION = "1.3.1"
 
 # LLM 润色：只发一次、无历史上下文、输入/输出都尽量短。
 LLM_POLISH_SYSTEM_PROMPT = (

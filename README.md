@@ -16,7 +16,7 @@
 - 可选清理 Markdown 标记，把链接变成可点的“文字（URL）”
 - 代码块、URL、HTML 标签不会被改坏
 
-> 当前版本：1.3.0
+> 当前版本：1.3.1
 >
 > 适用 AstrBot：`>=4.30.0,<5`
 >
@@ -333,6 +333,11 @@ git clone https://github.com/BYGLY/astrbot_plugin_output_beautifier.git
 
 | 配置 | 默认 | 说明 |
 |---|---|---|
+| `llm_polish_enabled` | 关 | 启用 LLM 润色模型辅助分段/加标题（服务器当前已开启） |
+| `llm_polish_provider_id` | 空 | 润色模型（AstrBot provider 选择）；留空用当前会话模型；建议便宜 flash/lite 模型；服务器当前 `google_gemini/gemini-3.5-flash-lite` |
+| `llm_polish_always` | 关 | 关=按需调用省 token；开=每次 LLM 回复都调用（更耗 token） |
+| `llm_polish_min_chars` | `20` | 短于此字符数不调用润色模型 |
+| `llm_polish_max_chars` | `1200` | 超过此长度直接走固定规则，避免长文 token 消耗 |
 | `enabled` | 开 | 插件总开关 |
 | `only_llm` | 开 | 只美化 LLM 回复；关闭后会处理所有插件/指令的文本结果 |
 | `replace_enabled` | 开 | 启用自定义词语替换 |
@@ -355,11 +360,6 @@ git clone https://github.com/BYGLY/astrbot_plugin_output_beautifier.git
 | `split_delay_per_char_max_ms` | `100` | 每字最大间隔（毫秒）；每次发送重新取每字随机数 |
 | `split_delay_min_ms` | `1000` | 随机间隔下限/保底（毫秒）；关闭按字数后作为固定区间最小值；范围 0–60000 |
 | `split_delay_max_ms` | `30000` | 随机间隔上限/封顶（毫秒）；范围 0–60000；与最小值相等时为固定间隔 |
-| `llm_polish_enabled` | 关 | 启用 LLM 润色模型辅助分段/加标题（服务器当前已开启） |
-| `llm_polish_provider_id` | 空 | 润色模型（AstrBot provider 选择）；留空用当前会话模型；建议便宜 flash/lite 模型 |
-| `llm_polish_always` | 关 | 关=按需调用省 token；开=每次 LLM 回复都调用（更耗 token） |
-| `llm_polish_min_chars` | `20` | 短于此字符数不调用润色模型 |
-| `llm_polish_max_chars` | `1200` | 超过此长度直接走固定规则，避免长文 token 消耗 |
 
 ## 与其它输出插件的兼容性
 

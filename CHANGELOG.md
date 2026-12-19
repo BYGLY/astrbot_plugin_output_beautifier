@@ -2,6 +2,11 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 1.3.1 — 2026-12-19
+
+- 调整配置页顺序：把 LLM 润色模型相关配置项移到最上方，方便直接选择润色模型（`llm_polish_enabled`、`llm_polish_provider_id`、`llm_polish_always`、`llm_polish_min_chars`、`llm_polish_max_chars` 排在最前，其次才是插件总开关/美化/分段配置）。
+- 同步更新 README 配置表顺序；功能行为不变，测试总数 91 项。
+
 ## 1.3.0 — 2026-12-19
 
 - 新增 **LLM 润色模型辅助分段/加标题**（可选，默认关闭；服务器配置为开启）：

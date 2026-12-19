@@ -1,4 +1,45 @@
 {
+  "llm_polish_enabled": {
+    "description": "启用 LLM 模型辅助分段/加标题",
+    "type": "bool",
+    "default": false,
+    "hint": "开启后，固定规则判断不了分段（只能分出 1 段）、文本包含多个句子/换行且长度在范围内时，会调用一次润色模型重新排版；失败、超时或输出异常自动回退固定规则。只会发送当前回复文本，不携带聊天历史"
+  },
+  "llm_polish_provider_id": {
+    "description": "润色模型",
+    "type": "string",
+    "default": "",
+    "_special": "select_provider",
+    "hint": "留空时使用当前会话模型；为尽量节省 token，建议选择便宜的 flash/lite 模型（如 google_gemini/gemini-3.5-flash-lite、qianwen/qwen3.8-flash 等）"
+  },
+  "llm_polish_always": {
+    "description": "总是调用润色模型（更耗 token）",
+    "type": "bool",
+    "default": false,
+    "hint": "关闭（默认）：按需调用，省 token；开启：每次 LLM 回复都调用润色模型（仍在最少/最多字符数范围内）"
+  },
+  "llm_polish_min_chars": {
+    "description": "润色最少字符数",
+    "type": "int",
+    "default": 20,
+    "slider": {
+      "min": 0,
+      "max": 500,
+      "step": 10
+    },
+    "hint": "短于此字符数的回复不调用润色模型，避免寒暄内容浪费 token"
+  },
+  "llm_polish_max_chars": {
+    "description": "润色最多字符数",
+    "type": "int",
+    "default": 1200,
+    "slider": {
+      "min": 100,
+      "max": 4000,
+      "step": 100
+    },
+    "hint": "超过此长度的回复直接走固定规则，避免长文消耗大量 token；建议 1200-2000"
+  },
   "enabled": {
     "description": "启用 LLM 输出美化",
     "type": "bool",
@@ -181,46 +222,5 @@
       "step": 500
     },
     "hint": "按字数算出的等待不会高于此值；最长 60000ms（60 秒）；与最小值相等时退化为固定间隔"
-  },
-  "llm_polish_enabled": {
-    "description": "启用 LLM 模型辅助分段/加标题",
-    "type": "bool",
-    "default": false,
-    "hint": "开启后，固定规则判断不了分段（只能分出 1 段）、文本包含多个句子/换行且长度在范围内时，会调用一次润色模型重新排版；失败、超时或输出异常自动回退固定规则。只会发送当前回复文本，不携带聊天历史"
-  },
-  "llm_polish_provider_id": {
-    "description": "润色模型",
-    "type": "string",
-    "default": "",
-    "_special": "select_provider",
-    "hint": "留空时使用当前会话模型；为尽量节省 token，建议选择便宜的 flash/lite 模型（如 google_gemini/gemini-3.5-flash-lite、qianwen/qwen3.8-flash 等）"
-  },
-  "llm_polish_always": {
-    "description": "总是调用润色模型（更耗 token）",
-    "type": "bool",
-    "default": false,
-    "hint": "关闭（默认）：按需调用，省 token；开启：每次 LLM 回复都调用润色模型（仍在最少/最多字符数范围内）"
-  },
-  "llm_polish_min_chars": {
-    "description": "润色最少字符数",
-    "type": "int",
-    "default": 20,
-    "slider": {
-      "min": 0,
-      "max": 500,
-      "step": 10
-    },
-    "hint": "短于此字符数的回复不调用润色模型，避免寒暄内容浪费 token"
-  },
-  "llm_polish_max_chars": {
-    "description": "润色最多字符数",
-    "type": "int",
-    "default": 1200,
-    "slider": {
-      "min": 100,
-      "max": 4000,
-      "step": 100
-    },
-    "hint": "超过此长度的回复直接走固定规则，避免长文消耗大量 token；建议 1200-2000"
   }
 }
