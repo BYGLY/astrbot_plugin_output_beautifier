@@ -2,6 +2,15 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 1.5.2 — 2026-12-19
+
+- 使用润色模型时打印 token 消耗日志（INFO）：
+  - 格式：`[output_beautifier] 润色模型 token 消耗: input=..., cached=..., output=..., total=...（provider）`；
+  - 支持 AstrBot `TokenUsage`、dict（prompt_tokens/completion_tokens/total_tokens）及 `raw_completion.usage`；
+  - provider 未返回 usage 时打印“provider 未返回 usage”；
+  - 只记录 token 数字与模型标识，不记录回复正文；即使输出随后被校验拒绝，只要模型返回了结果也会记录用量。
+- 新增 token 用量提取和日志输出测试，测试总数 115 项。
+
 ## 1.5.1 — 2026-12-19
 
 - 精简配置页文案：删除各分区卡片下方的长说明（如“关闭后会自动隐藏…”），并精简/移除各配置项不必要的提示与冗余说明；保留必要的行为提示、转义格式和 token 提醒。

@@ -44,7 +44,7 @@ except ImportError:  # 方便直接作为脚本/测试模块加载
         split_messages,
     )
 
-PLUGIN_VERSION = "1.5.1"
+PLUGIN_VERSION = "1.5.2"
 
 # LLM 润色：只发一次、无历史上下文、输入/输出都尽量短。
 LLM_POLISH_SYSTEM_PROMPT = (
@@ -105,6 +105,53 @@ def _has_multiple_sentences_or_lines(text: str) -> bool:
     if "\n" in text.strip():
         return True
     return len(re.findall(r"[。！？!?…]+", text)) >= 2
+
+
+def _token_usage_values(response: Any) -> tuple[int, int, int, int] | None:
+    """从 AstrBot 的 LLMResponse 中提取 token 用量。
+
+    返回 ``(input_other, input_cached, output, total)``；提取不到则返回 None。
+    兼容 TokenUsage 对象、dict 以及 raw_completion.usage。
+    """
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        raw = getattr(response, "raw_completion", None)
+        if isinstance(raw, dict):
+            usage = raw.get("usage")
+        else:
+            usage = getattr(raw, "usage", None)
+    if usage is None:
+        return None
+
+    def pick(*names: str) -> int | None:
+        for name in names:
+            if isinstance(usage, dict):
+                value = usage.get(name)
+            else:
+                value = getattr(usage, name, None)
+            if value is not None:
+                try:
+                    return int(value)
+                except (TypeError, ValueError):
+                    continue
+        return None
+
+    input_other = pick("input_other", "prompt_tokens", "input_tokens")
+    input_cached = pick("input_cached", "cached_tokens") or 0
+    output = pick("output", "completion_tokens", "output_tokens")
+    total = pick("total", "total_tokens")
+
+    if input_other is None:
+        input_other = pick("input")
+    if input_other is None and total is not None:
+        input_other = max(0, total - input_cached - (output or 0))
+    if input_other is None and output is None and total is None:
+        return None
+    input_other = input_other or 0
+    output = output or 0
+    if total is None:
+        total = input_other + input_cached + output
+    return input_other, input_cached, output, total
 
 
 def _sanitize_llm_polish_output(raw: Any, original: str) -> str | None:
@@ -296,6 +343,31 @@ class OutputBeautifier(Star):
                 provider = None
         return provider
 
+    def _log_llm_polish_usage(self, response: Any, provider: Any) -> None:
+        """打印润色模型的 token 消耗；只输出用量与模型标识，不输出正文。"""
+        label = str(self._cfg("llm_polish_provider_id", "") or "").strip()
+        if not label:
+            get_model = getattr(provider, "get_model", None)
+            model = ""
+            if callable(get_model):
+                try:
+                    model = str(get_model() or "").strip()
+                except Exception:  # noqa: BLE001
+                    model = ""
+            label = f"当前会话模型({model})" if model else "当前会话模型"
+        values = _token_usage_values(response)
+        if values is None:
+            logger.info(
+                f"[output_beautifier] 润色模型 token 消耗: provider 未返回 usage（{label}）"
+            )
+            return
+        input_other, input_cached, output, total = values
+        logger.info(
+            "[output_beautifier] 润色模型 token 消耗: "
+            f"input={input_other}, cached={input_cached}, "
+            f"output={output}, total={total}（{label}）"
+        )
+
     async def _llm_polish_text(
         self, event: AstrMessageEvent, cleaned: str
     ) -> str | None:
@@ -344,6 +416,9 @@ class OutputBeautifier(Star):
                 type(exc).__name__,
             )
             return None
+
+        # 只要模型调用返回了结果，就先打印 token 消耗（即使输出随后被校验拒绝）。
+        self._log_llm_polish_usage(response, provider)
 
         raw_text = getattr(response, "completion_text", "")
         if callable(raw_text):

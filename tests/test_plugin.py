@@ -125,16 +125,20 @@ class FakeContext:
 
 
 class FakeProvider:
-    def __init__(self, reply="", fail=False):
+    def __init__(self, reply="", fail=False, usage=None):
         self.reply = reply
         self.fail = fail
+        self.usage = usage
         self.calls = []
 
     async def text_chat(self, **kwargs):
         self.calls.append(kwargs)
         if self.fail:
             raise RuntimeError("provider failed")
-        return types.SimpleNamespace(completion_text=self.reply)
+        data = {"completion_text": self.reply}
+        if self.usage is not None:
+            data["usage"] = self.usage
+        return types.SimpleNamespace(**data)
 
 
 class Image:
@@ -403,6 +407,68 @@ class TestHook(unittest.TestCase):
         self.assertEqual(
             all_messages[1], "这边很冷，主人记得穿厚点，出门要小心路滑喵。"
         )
+
+    def test_token_usage_values_from_token_usage_object(self):
+        usage = types.SimpleNamespace(input_other=196, input_cached=4, output=42)
+        self.assertEqual(mod._token_usage_values(types.SimpleNamespace(usage=usage)), (196, 4, 42, 242))
+        usage2 = types.SimpleNamespace(input_other=100, input_cached=0, output=20, total=120)
+        self.assertEqual(mod._token_usage_values(types.SimpleNamespace(usage=usage2)), (100, 0, 20, 120))
+
+    def test_token_usage_values_from_dict_and_missing(self):
+        resp = types.SimpleNamespace(
+            usage={"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}
+        )
+        self.assertEqual(mod._token_usage_values(resp), (100, 0, 20, 120))
+        self.assertIsNone(
+            mod._token_usage_values(types.SimpleNamespace(completion_text="x"))
+        )
+
+    def test_llm_polish_logs_token_usage(self):
+        reply = (
+            "桂林今天雨夹雪转多云，1～4℃，北风3～4级喵。\n\n"
+            "这边很冷，主人记得穿厚点，出门要小心路滑喵。"
+        )
+        usage = types.SimpleNamespace(input_other=196, input_cached=4, output=42)
+        provider = FakeProvider(reply=reply, usage=usage)
+        ctx, plugin = self._llm_weather_plugin(provider)
+        result = FakeResult(
+            "桂林今天雨夹雪转多云，1 ~ 4℃，北风3-4级喵。"
+            "这边很冷，你记得穿厚点，出门要小心路滑喵。"
+        )
+        with mock.patch.object(mod.logger, "info") as info:
+            run_hook(plugin, FakeEvent(result))
+        joined = " ".join(
+            " ".join(str(arg) for arg in call.args) for call in info.call_args_list
+        )
+        self.assertIn("token", joined)
+        self.assertIn("input=196", joined)
+        self.assertIn("cached=4", joined)
+        self.assertIn("output=42", joined)
+        self.assertIn("total=242", joined)
+        self.assertIn("cheap", joined)
+
+    def test_llm_polish_missing_usage_logs_unknown(self):
+        reply = (
+            "桂林今天雨夹雪转多云，1～4℃，北风3～4级喵。\n\n"
+            "这边很冷，主人记得穿厚点，出门要小心路滑喵。"
+        )
+        provider = FakeProvider(reply=reply)
+        ctx, plugin = self._llm_weather_plugin(provider)
+        with mock.patch.object(mod.logger, "info") as info:
+            run_hook(
+                plugin,
+                FakeEvent(
+                    FakeResult(
+                        "桂林今天雨夹雪转多云，1 ~ 4℃，北风3-4级喵。"
+                        "这边很冷，你记得穿厚点，出门要小心路滑喵。"
+                    )
+                ),
+            )
+        joined = " ".join(
+            " ".join(str(arg) for arg in call.args) for call in info.call_args_list
+        )
+        self.assertIn("token", joined)
+        self.assertIn("未返回 usage", joined)
 
     def test_llm_polish_uses_custom_prompt(self):
         reply = (
