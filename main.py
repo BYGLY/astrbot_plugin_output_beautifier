@@ -28,6 +28,7 @@ from astrbot.api.star import Context, Star
 try:  # AstrBot 以包形式加载插件
     from .formatter import (
         beautify_text,
+        force_split_segments,
         normalize_options,
         pick_split_delay_ms,
         split_llm_segments,
@@ -36,13 +37,14 @@ try:  # AstrBot 以包形式加载插件
 except ImportError:  # 方便直接作为脚本/测试模块加载
     from formatter import (
         beautify_text,
+        force_split_segments,
         normalize_options,
         pick_split_delay_ms,
         split_llm_segments,
         split_messages,
     )
 
-PLUGIN_VERSION = "1.4.1"
+PLUGIN_VERSION = "1.5.0"
 
 # LLM 润色：只发一次、无历史上下文、输入/输出都尽量短。
 LLM_POLISH_SYSTEM_PROMPT = (
@@ -61,12 +63,14 @@ CONFIG_GROUPS: dict[str, tuple[str, ...]] = {
     "llm_polish": (
         "llm_polish_enabled",
         "llm_polish_provider_id",
+        "llm_polish_prompt",
         "llm_polish_always",
         "llm_polish_min_chars",
         "llm_polish_max_chars",
     ),
     "basic": ("enabled", "only_llm"),
     "replacement": ("replace_enabled", "replace_rules"),
+    "force_split": ("force_split_enabled", "force_split_rules"),
     "beautify": (
         "clean_markdown",
         "convert_quotes",
@@ -301,8 +305,12 @@ class OutputBeautifier(Star):
             logger.warning("[output_beautifier] LLM 润色未配置可用模型，回退固定规则")
             return None
 
+        system_prompt = (
+            str(self._cfg("llm_polish_prompt", LLM_POLISH_SYSTEM_PROMPT) or "").strip()
+            or LLM_POLISH_SYSTEM_PROMPT
+        )
         base_kwargs: dict[str, Any] = {
-            "system_prompt": LLM_POLISH_SYSTEM_PROMPT,
+            "system_prompt": system_prompt,
             "prompt": cleaned,
             "contexts": [],
         }
@@ -437,6 +445,13 @@ class OutputBeautifier(Star):
                                 segments = split_llm_segments(cleaned)
                             else:
                                 segments = [cleaned]
+
+                # 强制分段：无论是否经过润色、是否开启自动分段，都在指定字/词
+                # 的前或后切开；在自动分段/LLM 分段之后执行，避免被合并。
+                if self._cfg_bool("force_split_enabled", True):
+                    segments = force_split_segments(
+                        segments, self._cfg("force_split_rules", [])
+                    )
 
                 if len(segments) > 1:
                     sent = await self._send_preceding(event, segments, options)

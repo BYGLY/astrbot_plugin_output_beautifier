@@ -12,7 +12,9 @@ if str(ROOT) not in sys.path:
 from formatter import (  # noqa: E402
     apply_replacements,
     beautify_text,
+    force_split_segments,
     normalize_options,
+    parse_force_split_rules,
     parse_replace_rules,
     pick_split_delay_ms,
     split_llm_segments,
@@ -453,6 +455,78 @@ class TestSplit(unittest.TestCase):
         self.assertEqual(segments[0], "先看代码：")
         self.assertIn("print('a')\n\nprint('b')", segments[1])
         self.assertEqual(segments[2], "然后解释一下。")
+
+    def test_parse_force_split_rules(self):
+        rules = parse_force_split_rules(
+            [
+                {"__template_key": "force_split_rule", "text": "但是", "position": "前"},
+                {"text": "喵。", "position": "后"},
+                {"text": "\\n", "position": "前"},
+                {"text": "", "position": "前"},
+                "另外",
+            ]
+        )
+        self.assertEqual(
+            rules,
+            [("但是", False), ("喵。", True), ("\n", False), ("另外", False)],
+        )
+
+    def test_force_split_before_and_after(self):
+        self.assertEqual(
+            force_split_segments(
+                ["第一句。第二句。第三句。"],
+                [{"text": "第二句", "position": "前"}],
+            ),
+            ["第一句。", "第二句。第三句。"],
+        )
+        self.assertEqual(
+            force_split_segments(
+                ["第一句。第二句。第三句。"],
+                [{"text": "。", "position": "后"}],
+            ),
+            ["第一句。", "第二句。", "第三句。"],
+        )
+
+    def test_force_split_multiple_rules_sequential(self):
+        segments = force_split_segments(
+            ["甲，乙，丙。"],
+            [
+                {"text": "乙", "position": "前"},
+                {"text": "，", "position": "后"},
+            ],
+        )
+        self.assertEqual(segments, ["甲，", "乙，", "丙。"])
+
+    def test_force_split_protects_code_url_and_plain_tokens(self):
+        text = "访问 https://example.com/A 和 `code A`，A 在这里。"
+        segments = force_split_segments(
+            [text], [{"text": "A", "position": "前"}]
+        )
+        self.assertEqual(
+            segments,
+            ["访问 https://example.com/A 和 `code A`，", "A 在这里。"],
+        )
+        # 数字触发词不能把 URL/代码占位符里的数字当成分段点
+        text2 = "第1段。链接 https://example.com/1 完。"
+        segments2 = force_split_segments(
+            [text2], [{"text": "1", "position": "前"}]
+        )
+        self.assertEqual(segments2, ["第", "1段。链接 https://example.com/1 完。"])
+
+    def test_force_split_never_breaks_code_block(self):
+        segments = [
+            "前文。",
+            "```python\nprint('A')\n\nprint('B')\n```",
+            "后文。",
+        ]
+        self.assertEqual(
+            force_split_segments(segments, [{"text": "print", "position": "前"}]),
+            segments,
+        )
+
+    def test_force_split_empty_rules_returns_original(self):
+        self.assertEqual(force_split_segments(["第一段。", "第二段。"], []), ["第一段。", "第二段。"])
+        self.assertEqual(force_split_segments(["第一段。"], [{"text": ""}]), ["第一段。"])
 
     def test_options_normalization(self):
         opts = normalize_options({"split_target_chars": 1, "split_max_segments": 999})

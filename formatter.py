@@ -747,3 +747,101 @@ def split_llm_segments(text: str) -> list[str]:
     restored = [_restore(part, spans).strip() for part in parts]
     restored = [part for part in restored if part]
     return restored or [text.strip()]
+
+
+def parse_force_split_rules(raw: Any) -> list[tuple[str, bool]]:
+    """解析强制分段规则，返回 ``(触发文本, 是否在词后切)``。
+
+    新版 WebUI 为 template_list：
+    ``{"__template_key": "force_split_rule", "text": "...", "position": "前"/"后"}``。
+    也兼容简单字符串列表（默认在词前切）。规则里的 \\n / \\t / \\s 会解码。
+    """
+    if raw is None:
+        return []
+    items = raw if isinstance(raw, (list, tuple)) else [raw]
+    rules: list[tuple[str, bool]] = []
+    for item in items:
+        if isinstance(item, dict):
+            text = item.get("text")
+            if text is None:
+                text = item.get("trigger", item.get("find", ""))
+            pos = str(item.get("position", item.get("pos", "前")) or "前").strip().lower()
+            trigger = _decode_rule_text(str(text or ""))
+            after = pos in {"后", "后面", "after", "post", "suffix", "right"}
+            if trigger:
+                rules.append((trigger, after))
+        else:
+            trigger = _decode_rule_text(str(item))
+            if trigger:
+                rules.append((trigger, False))
+    return rules
+
+
+def _split_protected_part(
+    part: str, trigger: str, after: bool
+) -> list[str]:
+    """在单个（已保护代码/URL 的）片段中按触发词切分。
+
+    只在占位符之外的普通文本里查找触发词，绝不会切进代码块/URL/HTML；
+    触发词在片段开头/结尾时不会产生空分段。
+    """
+    plain_spans: list[tuple[int, int]] = []
+    last = 0
+    for match in TOKEN_RE.finditer(part):
+        plain_spans.append((last, match.start()))
+        last = match.end()
+    plain_spans.append((last, len(part)))
+
+    boundaries: set[int] = set()
+    for start, end in plain_spans:
+        if end <= start:
+            continue
+        plain = part[start:end]
+        search_from = 0
+        while True:
+            idx = plain.find(trigger, search_from)
+            if idx < 0:
+                break
+            boundary = start + idx + (len(trigger) if after else 0)
+            if 0 < boundary < len(part):
+                boundaries.add(boundary)
+            search_from = idx + 1
+
+    if not boundaries:
+        return [part]
+    parts: list[str] = []
+    prev = 0
+    for boundary in sorted(boundaries):
+        if boundary > prev:
+            parts.append(part[prev:boundary])
+            prev = boundary
+    if prev < len(part):
+        parts.append(part[prev:])
+    return [piece for piece in parts if piece]
+
+
+def force_split_segments(segments: list[str], raw_rules: Any) -> list[str]:
+    """按配置的字/词，在它的前面或后面强制切成新的消息段。
+
+    - 不受 ``split_enabled``、自动分段、LLM 直接分段以及分段数上限影响；
+    - 规则按配置顺序依次生效；
+    - 触发词为字面量、区分大小写；不切代码块、URL、HTML 标签内部；
+    - 触发词在分段开头/结尾时不会产生空消息。
+    """
+    rules = parse_force_split_rules(raw_rules)
+    if not rules or not segments:
+        return list(segments)
+
+    current = list(segments)
+    for trigger, after in rules:
+        next_segments: list[str] = []
+        for segment in current:
+            if not segment:
+                continue
+            protected, spans = _protect(segment, strip_inline_code=False)
+            for piece in _split_protected_part(protected, trigger, after):
+                restored = _restore(piece, spans).strip()
+                if restored:
+                    next_segments.append(restored)
+        current = next_segments
+    return current or list(segments)

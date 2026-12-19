@@ -145,6 +145,7 @@ DEFAULT_CONFIG = {
     "llm_polish": {
         "llm_polish_enabled": False,
         "llm_polish_provider_id": "",
+        "llm_polish_prompt": mod.LLM_POLISH_SYSTEM_PROMPT,
         "llm_polish_always": False,
         "llm_polish_min_chars": 20,
         "llm_polish_max_chars": 1200,
@@ -166,6 +167,10 @@ DEFAULT_CONFIG = {
         "convert_ellipsis": True,
         "normalize_punctuation": True,
         "normalize_whitespace": True,
+    },
+    "force_split": {
+        "force_split_enabled": True,
+        "force_split_rules": [],
     },
     "segmentation": {
         "split_enabled": True,
@@ -397,6 +402,129 @@ class TestHook(unittest.TestCase):
         self.assertEqual(all_messages[0], "桂林今天雨夹雪转多云，1～4℃，北风3～4级喵。")
         self.assertEqual(
             all_messages[1], "这边很冷，主人记得穿厚点，出门要小心路滑喵。"
+        )
+
+    def test_llm_polish_uses_custom_prompt(self):
+        reply = (
+            "桂林今天雨夹雪转多云，1～4℃，北风3～4级喵。\n\n"
+            "这边很冷，主人记得穿厚点，出门要小心路滑喵。"
+        )
+        provider = FakeProvider(reply=reply)
+        ctx, plugin = self._llm_weather_plugin(
+            provider, llm_polish_prompt="自定义排版提示词"
+        )
+        result = FakeResult(
+            "桂林今天雨夹雪转多云，1 ~ 4℃，北风3-4级喵。"
+            "这边很冷，你记得穿厚点，出门要小心路滑喵。"
+        )
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(provider.calls[0]["system_prompt"], "自定义排版提示词")
+        self.assertEqual(len(ctx.sent), 1)
+
+    def test_llm_polish_empty_prompt_uses_default(self):
+        reply = (
+            "桂林今天雨夹雪转多云，1～4℃，北风3～4级喵。\n\n"
+            "这边很冷，主人记得穿厚点，出门要小心路滑喵。"
+        )
+        provider = FakeProvider(reply=reply)
+        ctx, plugin = self._llm_weather_plugin(provider, llm_polish_prompt="   ")
+        run_hook(
+            plugin,
+            FakeEvent(
+                FakeResult(
+                    "桂林今天雨夹雪转多云，1 ~ 4℃，北风3-4级喵。"
+                    "这边很冷，你记得穿厚点，出门要小心路滑喵。"
+                )
+            ),
+        )
+        self.assertEqual(
+            provider.calls[0]["system_prompt"], mod.LLM_POLISH_SYSTEM_PROMPT
+        )
+
+    def test_force_split_before_trigger_on_short_message(self):
+        ctx = FakeContext()
+        plugin = make_plugin(
+            ctx,
+            force_split_enabled=True,
+            force_split_rules=[
+                {"__template_key": "force_split_rule", "text": "第一部分", "position": "前"}
+            ],
+            split_delay_min_ms=0,
+            split_delay_max_ms=0,
+        )
+        result = FakeResult("开场白。第一部分内容。")
+        run_hook(plugin, FakeEvent(result))
+        all_messages = [item[0] for item in ctx.sent] + [result.chain[0].text]
+        self.assertEqual(all_messages, ["开场白。", "第一部分内容。"])
+
+    def test_force_split_after_trigger(self):
+        ctx = FakeContext()
+        plugin = make_plugin(
+            ctx,
+            force_split_rules=[
+                {"__template_key": "force_split_rule", "text": "。", "position": "后"}
+            ],
+            split_delay_min_ms=0,
+            split_delay_max_ms=0,
+        )
+        result = FakeResult("第一句。第二句。第三句。")
+        run_hook(plugin, FakeEvent(result))
+        all_messages = [item[0] for item in ctx.sent] + [result.chain[0].text]
+        self.assertEqual(all_messages, ["第一句。", "第二句。", "第三句。"])
+
+    def test_force_split_works_with_split_disabled(self):
+        ctx = FakeContext()
+        plugin = make_plugin(
+            ctx,
+            split_enabled=False,
+            force_split_enabled=True,
+            force_split_rules=[{"text": "第二段", "position": "前"}],
+            split_delay_min_ms=0,
+            split_delay_max_ms=0,
+        )
+        result = FakeResult("第一段。第二段。")
+        run_hook(plugin, FakeEvent(result))
+        all_messages = [item[0] for item in ctx.sent] + [result.chain[0].text]
+        self.assertEqual(all_messages, ["第一段。", "第二段。"])
+
+    def test_force_split_disabled(self):
+        ctx = FakeContext()
+        plugin = make_plugin(
+            ctx,
+            force_split_enabled=False,
+            force_split_rules=[{"text": "第二段", "position": "前"}],
+        )
+        result = FakeResult("第一段。第二段。")
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(ctx.sent, [])
+        self.assertEqual(result.chain[0].text, "第一段。第二段。")
+
+    def test_force_split_after_llm_segments(self):
+        reply = (
+            "桂林今天雨夹雪转多云，1～4℃，北风3～4级喵。\n\n"
+            "这边很冷，主人记得穿厚点，出门要小心路滑喵。"
+        )
+        provider = FakeProvider(reply=reply)
+        ctx, plugin = self._llm_weather_plugin(
+            provider,
+            force_split_enabled=True,
+            force_split_rules=[{"text": "主人", "position": "前"}],
+            split_delay_min_ms=0,
+            split_delay_max_ms=0,
+        )
+        result = FakeResult(
+            "桂林今天雨夹雪转多云，1 ~ 4℃，北风3-4级喵。"
+            "这边很冷，你记得穿厚点，出门要小心路滑喵。"
+        )
+        run_hook(plugin, FakeEvent(result))
+        all_messages = [item[0] for item in ctx.sent] + [result.chain[0].text]
+        self.assertEqual(
+            all_messages,
+            [
+                "桂林今天雨夹雪转多云，1～4℃，北风3～4级喵。",
+                "这边很冷，",
+                "主人记得穿厚点，出门要小心路滑喵。",
+            ],
         )
 
     def test_llm_polish_uses_llm_segments_without_auto_rules(self):

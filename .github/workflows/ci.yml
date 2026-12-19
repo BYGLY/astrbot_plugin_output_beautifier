@@ -48,7 +48,7 @@ jobs:
           schema = json.loads((root / "_conf_schema.json").read_text(encoding="utf-8"))
 
           assert metadata["name"] == "astrbot_plugin_output_beautifier"
-          assert metadata["version"] == "1.4.1"
+          assert metadata["version"] == "1.5.0"
           assert metadata["repo"] == "https://github.com/BYGLY/astrbot_plugin_output_beautifier"
           assert metadata["category"] == "utility"
           assert "aiocqhttp" in metadata["support_platforms"]
@@ -58,6 +58,7 @@ jobs:
               "basic",
               "replacement",
               "beautify",
+              "force_split",
               "segmentation",
           ]
           for group in schema.values():
@@ -82,6 +83,17 @@ jobs:
           assert llm["llm_polish_always"]["default"] is False
           assert llm["llm_polish_min_chars"]["default"] == 20
           assert llm["llm_polish_max_chars"]["default"] == 1200
+          assert llm["llm_polish_prompt"]["type"] == "text"
+          assert "消息排版器" in llm["llm_polish_prompt"]["default"]
+          assert llm["llm_polish_prompt"]["condition"] == {"llm_polish_enabled": True}
+          force = schema["force_split"]["items"]
+          assert force["force_split_enabled"]["default"] is True
+          assert force["force_split_rules"]["type"] == "template_list"
+          assert force["force_split_rules"]["default"] == []
+          assert force["force_split_rules"]["condition"] == {"force_split_enabled": True}
+          rule_template = force["force_split_rules"]["templates"]["force_split_rule"]
+          assert rule_template["items"]["text"]["type"] == "string"
+          assert rule_template["items"]["position"]["options"] == ["前", "后"]
           assert seg["split_enabled"]["default"] is True
           assert seg["split_by_sections"]["default"] is True
           assert seg["merge_short_headings"]["default"] is False
