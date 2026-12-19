@@ -7,6 +7,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -137,7 +138,8 @@ DEFAULT_CONFIG = {
     "split_min_total_chars": 60,
     "split_target_chars": 80,
     "split_max_segments": 8,
-    "split_delay_ms": 0,
+    "split_delay_min_ms": 0,
+    "split_delay_max_ms": 0,
 }
 
 
@@ -177,11 +179,57 @@ class TestHook(unittest.TestCase):
 
     def test_delay_option_zero(self):
         ctx = FakeContext()
-        plugin = make_plugin(ctx, split_delay_ms=0, split_min_total_chars=10)
+        plugin = make_plugin(
+            ctx, split_delay_min_ms=0, split_delay_max_ms=0, split_min_total_chars=10
+        )
         text = "\n\n".join(["第一段。", "第二段。", "第三段。"] * 3)
         result = FakeResult(text)
         run_hook(plugin, FakeEvent(result))
         self.assertGreater(len(ctx.sent), 0)
+
+    def test_random_delay_drawn_per_segment(self):
+        ctx = FakeContext()
+        plugin = make_plugin(
+            ctx,
+            split_delay_min_ms=100,
+            split_delay_max_ms=700,
+            split_min_total_chars=1,
+        )
+        sleeps = []
+
+        async def fake_sleep(seconds):
+            sleeps.append(seconds)
+
+        text = "第一段。\n\n第二段。\n\n第三段。"
+        with mock.patch.object(mod, "pick_split_delay_ms", side_effect=[100, 700]) as picker, mock.patch.object(
+            mod.asyncio, "sleep", new=fake_sleep
+        ):
+            run_hook(plugin, FakeEvent(FakeResult(text)))
+        self.assertEqual(len(ctx.sent), 2)
+        self.assertEqual(picker.call_count, 2)
+        self.assertEqual(sleeps, [0.1, 0.7])
+
+    def test_legacy_fixed_delay_fallback(self):
+        ctx = FakeContext()
+        # 没有 min/max 时，旧 split_delay_ms 作为 min=max 使用
+        plugin = make_plugin(
+            ctx,
+            split_delay_ms=150,
+            split_min_total_chars=1,
+        )
+        plugin.config.pop("split_delay_min_ms", None)
+        plugin.config.pop("split_delay_max_ms", None)
+        sleeps = []
+
+        async def fake_sleep(seconds):
+            sleeps.append(seconds)
+
+        text = "第一段。\n\n第二段。\n\n第三段。"
+        with mock.patch.object(mod, "pick_split_delay_ms", wraps=mod.pick_split_delay_ms), mock.patch.object(
+            mod.asyncio, "sleep", new=fake_sleep
+        ):
+            run_hook(plugin, FakeEvent(FakeResult(text)))
+        self.assertEqual(sleeps, [0.15, 0.15])
 
     def test_only_llm_skips_other_results(self):
         ctx = FakeContext()

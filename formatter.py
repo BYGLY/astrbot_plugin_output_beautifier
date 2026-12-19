@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import random
 import re
 from typing import Any
 
@@ -44,7 +45,9 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     "split_min_total_chars": 60,
     "split_target_chars": 80,
     "split_max_segments": 8,
-    "split_delay_ms": 250,
+    "split_delay_min_ms": 250,
+    "split_delay_max_ms": 500,
+    "split_delay_ms": 250,  # 旧版固定间隔，仅作兼容回退
 }
 
 
@@ -81,10 +84,38 @@ def normalize_options(options: dict[str, Any] | None = None) -> dict[str, Any]:
     result["split_min_total_chars"] = max(0, min(500, int(result["split_min_total_chars"])))
     result["split_target_chars"] = max(40, min(500, int(result["split_target_chars"])))
     result["split_max_segments"] = max(1, min(20, int(result["split_max_segments"])))
+
+    # 兼容旧版 split_delay_ms：未显式提供新范围时，把旧固定间隔当作 min=max。
+    legacy_delay = raw.get("split_delay_ms") if isinstance(raw, dict) else None
+    if legacy_delay is not None:
+        if raw.get("split_delay_min_ms") is None:
+            result["split_delay_min_ms"] = _as_int(legacy_delay, 250)
+        if raw.get("split_delay_max_ms") is None:
+            result["split_delay_max_ms"] = _as_int(legacy_delay, 250)
+    delay_min = max(0, min(3000, int(result["split_delay_min_ms"])))
+    delay_max = max(0, min(3000, int(result["split_delay_max_ms"])))
+    if delay_max < delay_min:
+        delay_min, delay_max = delay_max, delay_min
+    result["split_delay_min_ms"] = delay_min
+    result["split_delay_max_ms"] = delay_max
     result["split_delay_ms"] = max(0, min(3000, int(result["split_delay_ms"])))
+
     if not isinstance(result["replace_rules"], (str, list, tuple)):
         result["replace_rules"] = str(result["replace_rules"] or "")
     return result
+
+
+def pick_split_delay_ms(options: dict[str, Any] | None = None) -> int:
+    """在 [split_delay_min_ms, split_delay_max_ms] 中随机取一个间隔。
+
+    区间两端都包含；min=max 时退化为固定间隔。每次调用独立取数。
+    """
+    opts = normalize_options(options)
+    low = int(opts["split_delay_min_ms"])
+    high = int(opts["split_delay_max_ms"])
+    if high <= low:
+        return low
+    return random.randint(low, high)
 
 
 def _is_cjk(ch: str) -> bool:

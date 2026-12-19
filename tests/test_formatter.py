@@ -14,6 +14,7 @@ from formatter import (  # noqa: E402
     beautify_text,
     normalize_options,
     parse_replace_rules,
+    pick_split_delay_ms,
     split_messages,
 )
 
@@ -365,6 +366,37 @@ class TestSplit(unittest.TestCase):
         self.assertEqual(opts["split_target_chars"], 40)
         self.assertEqual(normalize_options()["split_target_chars"], 80)
         self.assertEqual(normalize_options()["split_max_segments"], 8)
+
+    def test_delay_range_normalization(self):
+        opts = normalize_options({"split_delay_min_ms": 800, "split_delay_max_ms": 300})
+        self.assertEqual(opts["split_delay_min_ms"], 300)
+        self.assertEqual(opts["split_delay_max_ms"], 800)
+        self.assertEqual(normalize_options()["split_delay_min_ms"], 250)
+        self.assertEqual(normalize_options()["split_delay_max_ms"], 500)
+
+    def test_legacy_delay_becomes_fixed_range(self):
+        opts = normalize_options({"split_delay_ms": 123})
+        self.assertEqual(opts["split_delay_min_ms"], 123)
+        self.assertEqual(opts["split_delay_max_ms"], 123)
+        opts = normalize_options(
+            {"split_delay_ms": 123, "split_delay_min_ms": 300, "split_delay_max_ms": 600}
+        )
+        self.assertEqual(opts["split_delay_min_ms"], 300)
+        self.assertEqual(opts["split_delay_max_ms"], 600)
+
+    def test_pick_delay_bounds(self):
+        for _ in range(100):
+            delay = pick_split_delay_ms(
+                {"split_delay_min_ms": 100, "split_delay_max_ms": 300}
+            )
+            self.assertGreaterEqual(delay, 100)
+            self.assertLessEqual(delay, 300)
+            self.assertIsInstance(delay, int)
+        self.assertEqual(
+            pick_split_delay_ms({"split_delay_min_ms": 321, "split_delay_max_ms": 321}),
+            321,
+        )
+        self.assertEqual(pick_split_delay_ms({"split_delay_ms": 50}), 50)
 
 
 if __name__ == "__main__":

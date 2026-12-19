@@ -15,7 +15,7 @@
 - 可选清理 Markdown 标记，把链接变成可点的“文字（URL）”
 - 代码块、URL、HTML 标签不会被改坏
 
-> 当前版本：1.1.1
+> 当前版本：1.1.2
 >
 > 适用 AstrBot：`>=4.30.0,<5`
 >
@@ -83,7 +83,7 @@
 5. 单句仍然超过目标长度时，优先在 `，,；;、：` 等位置拆开（不会从中间硬切词语）；
 6. 代码块、行内代码、URL 作为整体保护，不会被从中间切开；
 7. 最多拆成 `split_max_segments` 条（默认 8），超过时合并最短的相邻分段；
-8. 分段之间可配置延迟（`split_delay_ms`，默认 250ms），减少平台频率限制风险。
+8. 分段之间使用**随机间隔**：每发完一段都会在 `split_delay_min_ms`～`split_delay_max_ms`（默认 250–500ms）之间重新随机取一个整数毫秒再发下一段，减少平台频率限制风险，也更接近真人打字节奏；两端都包含，两个值相等时退化为固定间隔。
 
 这样，像下面这种“第一段介绍 + 第二段长解释”的输出：
 
@@ -255,7 +255,8 @@ git clone https://github.com/BYGLY/astrbot_plugin_output_beautifier.git
 | `split_min_total_chars` | `60` | 少于该字符数不自动分段 |
 | `split_target_chars` | `80` | 每个分段的目标字符数；超长单句优先在逗号/分号处拆 |
 | `split_max_segments` | `8` | 一次回复最多拆成几条消息 |
-| `split_delay_ms` | `250` | 分段发送之间的间隔（毫秒） |
+| `split_delay_min_ms` | `250` | 分段发送之间的最小间隔（毫秒）；每次发送后重新随机取数 |
+| `split_delay_max_ms` | `500` | 分段发送之间的最大间隔（毫秒）；与最小值相等时为固定间隔 |
 
 ## 与其它输出插件的兼容性
 
@@ -284,7 +285,7 @@ AstrBot 的 `on_decorating_result` 会被多个插件依次调用。本插件以
 - 引号转换按成对出现处理，奇数个直引号时最后一个保留原样；英文缩写不会被误转（单引号默认关闭更保险）；
 - 标点规范化只处理直接相邻中文的 ASCII 标点，不会转换纯英文句子中的标点；
 - 本插件只改变展示格式，不改变 LLM 的内容、事实或链接目标；
-- 不同平台对连续消息的频率/引用限制不同，可通过 `split_delay_ms`、`split_target_chars`、`split_max_segments` 或关闭 `split_enabled` 调整。
+- 不同平台对连续消息的频率/引用限制不同，可通过 `split_delay_min_ms`、`split_delay_max_ms`、`split_target_chars`、`split_max_segments` 或关闭 `split_enabled` 调整。
 
 ## 开发与测试
 
@@ -294,12 +295,13 @@ AstrBot 的 `on_decorating_result` 会被多个插件依次调用。本插件以
 python -m unittest discover -s tests -v
 ```
 
-测试覆盖（当前共 67 项）：
+测试覆盖（当前共 72 项）：
 
 - `formatter.py`：引号、省略号、中文标点、数字/时间/URL/代码保护、Markdown 清理、链接转换、空白处理；
 - 自定义替换：template_list（find/replace）、旧版文本格式兼容、`\n`/`\t`/`\s` 转义、多规则顺序、替换目标继续美化、代码/URL 保护、关闭开关；
 - 分段：短回复不拆、每段独立成条、旧标题合并开关、长段落句子拆分、超长单句逗号拆分、代码块不拆、URL 不拆、最大分段合并、关闭分段、选项规范化；
-- `main.py` 输出钩子：短文本美化、长文本分段发送、自定义替换、只处理 LLM、流式跳过、非 Plain 链、发送失败回退、无 context 回退、幂等、关闭开关。
+- 随机延迟：区间边界、每次发送重新取数、min=max 固定间隔、旧版 `split_delay_ms` 兼容；
+- `main.py` 输出钩子：短文本美化、长文本分段发送、自定义替换、按条随机等待、只处理 LLM、流式跳过、非 Plain 链、发送失败回退、无 context 回退、幂等、关闭开关。
 
 ### 项目结构
 

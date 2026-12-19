@@ -25,11 +25,21 @@ from astrbot.api.message_components import Plain
 from astrbot.api.star import Context, Star
 
 try:  # AstrBot 以包形式加载插件
-    from .formatter import beautify_text, normalize_options, split_messages
+    from .formatter import (
+        beautify_text,
+        normalize_options,
+        pick_split_delay_ms,
+        split_messages,
+    )
 except ImportError:  # 方便直接作为脚本/测试模块加载
-    from formatter import beautify_text, normalize_options, split_messages
+    from formatter import (
+        beautify_text,
+        normalize_options,
+        pick_split_delay_ms,
+        split_messages,
+    )
 
-PLUGIN_VERSION = "1.1.1"
+PLUGIN_VERSION = "1.1.2"
 
 
 class OutputBeautifier(Star):
@@ -70,6 +80,8 @@ class OutputBeautifier(Star):
             "split_min_total_chars",
             "split_target_chars",
             "split_max_segments",
+            "split_delay_min_ms",
+            "split_delay_max_ms",
             "split_delay_ms",
         )
         options = {key: self._cfg(key) for key in keys}
@@ -103,10 +115,12 @@ class OutputBeautifier(Star):
         self,
         event: AstrMessageEvent,
         segments: list[str],
-        delay_ms: int,
+        options: dict[str, Any],
     ) -> int:
         """发送除最后一段以外的分段，返回成功发送的条数。
 
+        每发送完一段后，按 [split_delay_min_ms, split_delay_max_ms] 重新随机
+        取一个间隔再发下一段；min=max 时即为固定间隔。
         最后一段保留在 result.chain 里，由 AstrBot 的正常发送流程处理。
         没有可用的 context.send_message 时返回 0，调用方会回退为单条消息。
         """
@@ -116,15 +130,17 @@ class OutputBeautifier(Star):
         if not umo:
             return 0
         sent = 0
-        delay = max(0, int(delay_ms)) / 1000.0
         try:
             for segment in segments[:-1]:
                 await self.context.send_message(
                     umo, MessageChain(chain=[Plain(segment)])
                 )
                 sent += 1
-                if delay:
-                    await asyncio.sleep(delay)
+                # 每发完一段都重新抽随机间隔；最后一段由 AstrBot 紧接着发送，
+                # 因此这里最后抽出的间隔正好作为“本插件最后一段 → 框架最后一段”的间隔。
+                delay_ms = pick_split_delay_ms(options)
+                if delay_ms > 0:
+                    await asyncio.sleep(delay_ms / 1000.0)
         except Exception as exc:  # noqa: BLE001
             logger.error(
                 "[output_beautifier] 分段发送中断（已发送 %s 条）: %s: %s",
@@ -171,9 +187,7 @@ class OutputBeautifier(Star):
                 segments = split_messages(cleaned, options)
 
                 if len(segments) > 1:
-                    sent = await self._send_preceding(
-                        event, segments, options["split_delay_ms"]
-                    )
+                    sent = await self._send_preceding(event, segments, options)
                     if sent == len(segments) - 1:
                         result.chain = [Plain(segments[-1])]
                     elif sent > 0:
