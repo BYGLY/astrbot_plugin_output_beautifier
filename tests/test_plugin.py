@@ -105,14 +105,35 @@ class FakeEvent:
 
 
 class FakeContext:
-    def __init__(self, fail_at=None):
+    def __init__(self, fail_at=None, providers=None, using_provider=None):
         self.sent = []
         self.fail_at = fail_at
+        self.providers = providers or {}
+        self.using_provider = using_provider
 
     async def send_message(self, umo, chain):
         if self.fail_at is not None and len(self.sent) == self.fail_at:
             raise RuntimeError("send failed")
         self.sent.append(("".join(c.text for c in chain.chain if isinstance(c, Plain)), umo))
+
+    def get_provider_by_id(self, provider_id):
+        return self.providers.get(provider_id)
+
+    def get_using_provider(self, umo=None):
+        return self.using_provider
+
+
+class FakeProvider:
+    def __init__(self, reply="", fail=False):
+        self.reply = reply
+        self.fail = fail
+        self.calls = []
+
+    async def text_chat(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.fail:
+            raise RuntimeError("provider failed")
+        return types.SimpleNamespace(completion_text=self.reply)
 
 
 class Image:
@@ -144,6 +165,11 @@ DEFAULT_CONFIG = {
     "split_delay_per_char_max_ms": 100,
     "split_delay_min_ms": 0,
     "split_delay_max_ms": 0,
+    "llm_polish_enabled": False,
+    "llm_polish_provider_id": "",
+    "llm_polish_always": False,
+    "llm_polish_min_chars": 20,
+    "llm_polish_max_chars": 1200,
 }
 
 
@@ -313,6 +339,148 @@ class TestHook(unittest.TestCase):
         ):
             run_hook(plugin, FakeEvent(FakeResult(text)))
         self.assertEqual(sleeps, [0.15, 0.15])
+
+    def _llm_weather_plugin(self, provider, **overrides):
+        ctx = FakeContext(providers={"cheap": provider})
+        config = {
+            "llm_polish_enabled": True,
+            "llm_polish_provider_id": "cheap",
+            "split_min_total_chars": 60,
+        }
+        config.update(overrides)
+        return ctx, make_plugin(ctx, **config)
+
+    def test_llm_polish_splits_weather_message(self):
+        weather = (
+            "桂林今天雨夹雪转多云，1 ~ 4℃，北风3-4级喵。"
+            "这边很冷，你记得穿厚点，出门要小心路滑喵。"
+        )
+        reply = (
+            "桂林今天雨夹雪转多云，1～4℃，北风3～4级喵。\n\n"
+            "这边很冷，主人记得穿厚点，出门要小心路滑喵。"
+        )
+        provider = FakeProvider(reply=reply)
+        ctx, plugin = self._llm_weather_plugin(provider)
+        result = FakeResult(weather)
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(len(provider.calls), 1)
+        kwargs = provider.calls[0]
+        self.assertEqual(kwargs["contexts"], [])
+        self.assertIn("排版", kwargs["system_prompt"])
+        self.assertIn("桂林今天", kwargs["prompt"])
+        self.assertIn("主人", kwargs["prompt"])
+        self.assertEqual(kwargs["max_tokens"], 256)
+        all_messages = [item[0] for item in ctx.sent] + [result.chain[0].text]
+        self.assertEqual(len(all_messages), 2)
+        self.assertEqual(all_messages[0], "桂林今天雨夹雪转多云，1～4℃，北风3～4级喵。")
+        self.assertEqual(
+            all_messages[1], "这边很冷，主人记得穿厚点，出门要小心路滑喵。"
+        )
+
+    def test_llm_polish_auto_skips_structured_sections(self):
+        provider = FakeProvider(reply="不应该被调用")
+        ctx = FakeContext(providers={"cheap": provider})
+        plugin = make_plugin(
+            ctx,
+            llm_polish_enabled=True,
+            llm_polish_provider_id="cheap",
+            split_min_total_chars=10,
+        )
+        text = (
+            "### 基本盘\n- 开发商：鹰角网络，内容比较长一些喵\n- 类型：策略塔防，内容也比较长喵\n\n"
+            "### 玩法\n- 关卡部署干员，内容比较长一些喵\n- 8大职业，内容也比较长一些喵"
+        )
+        result = FakeResult(text)
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(provider.calls, [])
+        self.assertGreater(len(ctx.sent), 0)
+
+    def test_llm_polish_auto_skips_short_single_message(self):
+        provider = FakeProvider(reply="不应该被调用")
+        ctx, plugin = self._llm_weather_plugin(provider)
+        result = FakeResult("晚安喵。")
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(provider.calls, [])
+        self.assertEqual(ctx.sent, [])
+
+    def test_llm_polish_always_calls_structured_text(self):
+        reply = (
+            "基本盘\n- 开发商：鹰角网络，内容比较长一些喵\n- 类型：策略塔防，内容也比较长喵\n\n"
+            "玩法\n- 关卡部署干员，内容比较长一些喵\n- 8大职业，内容也比较长一些喵"
+        )
+        provider = FakeProvider(reply=reply)
+        ctx = FakeContext(providers={"cheap": provider})
+        plugin = make_plugin(
+            ctx,
+            llm_polish_enabled=True,
+            llm_polish_provider_id="cheap",
+            llm_polish_always=True,
+            split_min_total_chars=10,
+        )
+        result = FakeResult(reply)
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(len(provider.calls), 1)
+        self.assertGreater(len(ctx.sent), 0)
+
+    def test_llm_polish_failure_falls_back(self):
+        provider = FakeProvider(fail=True)
+        ctx, plugin = self._llm_weather_plugin(provider)
+        weather = (
+            "桂林今天雨夹雪转多云，1 ~ 4℃，北风3-4级喵。"
+            "这边很冷，你记得穿厚点，出门要小心路滑喵。"
+        )
+        result = FakeResult(weather)
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(len(provider.calls), 1)
+        self.assertEqual(ctx.sent, [])
+        self.assertIn("桂林今天", result.chain[0].text)
+        self.assertIn("主人", result.chain[0].text)
+
+    def test_llm_polish_empty_reply_falls_back(self):
+        provider = FakeProvider(reply="")
+        ctx, plugin = self._llm_weather_plugin(provider)
+        result = FakeResult("桂林今天雨夹雪转多云。这边很冷，出门要小心路滑喵。")
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(ctx.sent, [])
+        self.assertIn("桂林今天", result.chain[0].text)
+
+    def test_llm_polish_disabled_does_not_call(self):
+        provider = FakeProvider(reply="不应该被调用")
+        ctx, plugin = self._llm_weather_plugin(
+            provider, llm_polish_enabled=False
+        )
+        result = FakeResult("桂林今天雨夹雪转多云。这边很冷，出门要小心路滑喵。")
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(provider.calls, [])
+        self.assertEqual(ctx.sent, [])
+
+    def test_llm_polish_uses_current_provider_when_unset(self):
+        provider = FakeProvider(
+            reply="桂林今天雨夹雪转多云。\n\n这边很冷，出门要小心路滑喵。"
+        )
+        ctx = FakeContext(using_provider=provider)
+        plugin = make_plugin(
+            ctx,
+            llm_polish_enabled=True,
+            llm_polish_provider_id="",
+            split_min_total_chars=60,
+        )
+        result = FakeResult("桂林今天雨夹雪转多云。这边很冷，出门要小心路滑喵。")
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(len(provider.calls), 1)
+        self.assertEqual(len(ctx.sent), 1)
+
+    def test_llm_sanitize_output(self):
+        self.assertEqual(
+            mod._sanitize_llm_polish_output("```text\n你好，世界。\n```", "你好，世界。"),
+            "你好，世界。",
+        )
+        self.assertEqual(
+            mod._sanitize_llm_polish_output("排版后：\n你好，世界。", "你好，世界。"),
+            "你好，世界。",
+        )
+        self.assertIsNone(mod._sanitize_llm_polish_output("", "你好，世界。"))
+        self.assertIsNone(mod._sanitize_llm_polish_output("抱歉，我无法处理。", "你好，世界。"))
 
     def test_only_llm_skips_other_results(self):
         ctx = FakeContext()

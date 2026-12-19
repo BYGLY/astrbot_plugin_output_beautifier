@@ -48,7 +48,7 @@ jobs:
           schema = json.loads((root / "_conf_schema.json").read_text(encoding="utf-8"))
 
           assert metadata["name"] == "astrbot_plugin_output_beautifier"
-          assert metadata["version"] == "1.2.0"
+          assert metadata["version"] == "1.3.0"
           assert metadata["repo"] == "https://github.com/BYGLY/astrbot_plugin_output_beautifier"
           assert metadata["category"] == "utility"
           assert "aiocqhttp" in metadata["support_platforms"]
@@ -71,5 +71,10 @@ jobs:
           assert schema["split_delay_max_ms"]["default"] == 30000
           assert schema["split_delay_min_ms"]["slider"]["max"] == 60000
           assert schema["split_delay_max_ms"]["slider"]["max"] == 60000
+          assert schema["llm_polish_enabled"]["default"] is False
+          assert schema["llm_polish_provider_id"]["_special"] == "select_provider"
+          assert schema["llm_polish_always"]["default"] is False
+          assert schema["llm_polish_min_chars"]["default"] == 20
+          assert schema["llm_polish_max_chars"]["default"] == 1200
           print("metadata and schema OK")
           PY

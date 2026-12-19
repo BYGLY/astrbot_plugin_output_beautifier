@@ -42,6 +42,7 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     "split_enabled": True,
     "split_paragraphs": True,
     "split_by_sections": True,
+    "split_respect_paragraphs": False,
     "merge_short_headings": False,
     "split_min_total_chars": 60,
     "split_target_chars": 500,
@@ -588,7 +589,9 @@ def _looks_like_heading(block: str) -> bool:
 _LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+•]\s+|\d+[.)、]\s+|>\s*|\|)")
 
 
-def _group_sections(protected: str) -> list[str]:
+def _group_sections(
+    protected: str, *, respect_paragraphs: bool = False
+) -> list[str]:
     """按“标题 + 条目/解释”的逻辑章节分组，而不是按字数乱切。
 
     规则：
@@ -596,14 +599,15 @@ def _group_sections(protected: str) -> list[str]:
     - 标题后的列表条目（可跨空行）全部归入该章节；
     - 第一段若是引导语，永远独立成条，不粘到后面的“基本盘”等章节；
     - 列表结束后的解释/总结段落另起一节；连续的说明段落归入同一节；
-    - 标题后直接跟说明（非列表）时，非首节会归入该标题章节。
-
-    输入是已经替换成占位符（代码/URL 等）的文本。
+    - 标题后直接跟说明（非列表）时，非首节会归入该标题章节；
+    - respect_paragraphs=True（LLM 润色结果）：空行是模型给出的明确分段边界，
+      连续的说明段落也按空行拆开；否则连续说明段落会合并。
     """
     sections: list[str] = []
     current: list[str] = []
     heading_only = False
     has_list = False
+    prev_blank = True
 
     def finish() -> None:
         nonlocal current, heading_only, has_list
@@ -621,6 +625,7 @@ def _group_sections(protected: str) -> list[str]:
         if not stripped:
             if current:
                 current.append("")
+            prev_blank = True
             continue
 
         is_list = bool(_LIST_ITEM_RE.match(stripped))
@@ -642,7 +647,8 @@ def _group_sections(protected: str) -> list[str]:
             elif has_list:
                 start_new = True
             else:
-                start_new = False
+                # 连续说明段落：默认合并；LLM 润色模式下尊重空行分段。
+                start_new = respect_paragraphs and prev_blank
 
         if start_new:
             finish()
@@ -654,6 +660,7 @@ def _group_sections(protected: str) -> list[str]:
             heading_only = False
         if is_list:
             has_list = True
+        prev_blank = False
 
     finish()
     return sections
@@ -690,7 +697,10 @@ def split_messages(
 
     if opts["split_paragraphs"] and opts["split_by_sections"]:
         # 章节模式：按标题/条目/解释的逻辑结构分段，保留完整介绍/解释/引用资料。
-        sections = _group_sections(protected)
+        sections = _group_sections(
+            protected,
+            respect_paragraphs=bool(opts.get("split_respect_paragraphs", False)),
+        )
         if opts["merge_short_headings"]:
             merged_sections: list[str] = []
             for section in sections:
