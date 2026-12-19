@@ -16,7 +16,7 @@
 - 可选清理 Markdown 标记，把链接变成可点的“文字（URL）”
 - 代码块、URL、HTML 标签不会被改坏
 
-> 当前版本：1.3.1
+> 当前版本：1.4.0
 >
 > 适用 AstrBot：`>=4.30.0,<5`
 >
@@ -331,6 +331,12 @@ git clone https://github.com/BYGLY/astrbot_plugin_output_beautifier.git
 
 进入 AstrBot WebUI → 插件 → **LLM 输出美化** → 配置。
 
+配置页按功能分成 5 张卡片，**没有开启的功能，其下的细项会自动隐藏**，只保留功能开关，避免满屏冗余配置。
+
+#### 1. LLM 润色辅助（最上方）
+
+关闭 `llm_polish_enabled` 时，下面 4 项自动隐藏。
+
 | 配置 | 默认 | 说明 |
 |---|---|---|
 | `llm_polish_enabled` | 关 | 启用 LLM 润色模型辅助分段/加标题（服务器当前已开启） |
@@ -338,16 +344,45 @@ git clone https://github.com/BYGLY/astrbot_plugin_output_beautifier.git
 | `llm_polish_always` | 关 | 关=按需调用省 token；开=每次 LLM 回复都调用（更耗 token） |
 | `llm_polish_min_chars` | `20` | 短于此字符数不调用润色模型 |
 | `llm_polish_max_chars` | `1200` | 超过此长度直接走固定规则，避免长文 token 消耗 |
+
+#### 2. 基础设置
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
 | `enabled` | 开 | 插件总开关 |
 | `only_llm` | 开 | 只美化 LLM 回复；关闭后会处理所有插件/指令的文本结果 |
+
+#### 3. 文本替换
+
+关闭 `replace_enabled` 时，替换规则列表自动隐藏。
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
 | `replace_enabled` | 开 | 启用自定义词语替换 |
 | `replace_rules` | `你` → `主人` | 文本替换规则（template_list）：查找文本 / 替换为；留空替换为表示删除；支持 `\n` `\t` `\s` 转义；按顺序字面量替换；代码/URL/HTML 不替换 |
+
+#### 4. 文字美化
+
+关闭 `convert_quotes` 时，单引号转换项自动隐藏（`convert_quotes` 是引号转换总开关）。
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
 | `clean_markdown` | 开 | 清理粗体/斜体/标题/行内代码反引号，并转换 Markdown 链接 |
-| `convert_quotes` | 开 | 英文直双引号 → 中文弯引号 |
-| `convert_single_quotes` | 关 | 英文单引号 → 中文单引号；默认关闭避免误伤缩写 |
+| `convert_quotes` | 开 | 英文直双引号 → 中文弯引号；同时是引号转换总开关 |
+| `convert_single_quotes` | 关 | 英文单引号 → 中文单引号；默认关闭避免误伤缩写；仅在 `convert_quotes` 开启时显示/生效 |
 | `convert_ellipsis` | 开 | `...` / `。。。` → `……` |
 | `normalize_punctuation` | 开 | 中文语境标点/括号全角化，清理中文标点空格 |
 | `normalize_whitespace` | 开 | 清理行尾空格、多余空行和首尾空白 |
+
+#### 5. 自动分段与发送间隔
+
+关闭 `split_enabled` 时，下面所有章节、长度、随机间隔细项自动隐藏，只保留总开关。其中：
+
+- `split_paragraphs` 只在**关闭按章节分段**（旧的长度模式）时显示；
+- `split_delay_per_char_min_ms` / `split_delay_per_char_max_ms` 只在**按字数随机间隔**开启时显示。
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
 | `split_enabled` | 开 | 自动分段发送长回复 |
 | `split_by_sections` | 开 | 按标题/章节逻辑分段：标题与条目/解释成节，介绍/解释/引用资料不拆碎；第一段开场白独立成条 |
 | `split_paragraphs` | 开 | 旧的按长度模式使用：是否按空行分段；开启按章节分段时由章节规则决定 |
@@ -360,6 +395,8 @@ git clone https://github.com/BYGLY/astrbot_plugin_output_beautifier.git
 | `split_delay_per_char_max_ms` | `100` | 每字最大间隔（毫秒）；每次发送重新取每字随机数 |
 | `split_delay_min_ms` | `1000` | 随机间隔下限/保底（毫秒）；关闭按字数后作为固定区间最小值；范围 0–60000 |
 | `split_delay_max_ms` | `30000` | 随机间隔上限/封顶（毫秒）；范围 0–60000；与最小值相等时为固定间隔 |
+
+> 兼容性：新版配置按 `llm_polish` / `basic` / `replacement` / `beautify` / `segmentation` 分组保存；代码仍兼容旧版扁平配置（分组值优先）。升级后旧版扁平配置会被自动迁移为分组结构。
 
 ## 与其它输出插件的兼容性
 
@@ -398,14 +435,15 @@ AstrBot 的 `on_decorating_result` 会被多个插件依次调用。本插件以
 python -m unittest discover -s tests -v
 ```
 
-测试覆盖（当前共 91 项）：
+测试覆盖（当前共 93 项）：
 
 - `formatter.py`：引号、省略号、中文标点、数字/时间/URL/代码保护、Markdown 清理、链接转换、空白处理；
 - 自定义替换：template_list（find/replace）、旧版文本格式兼容、`\n`/`\t`/`\s` 转义、多规则顺序、替换目标继续美化、代码/URL 保护、关闭开关；
 - 分段：章节模式（开场白独立、标题+跨空行条目成节、列表后的说明另起节、连续解释合并、章节超长才拆、代码/URL 保护）、旧长度模式、选项规范化；
 - 随机延迟：按字数缩放（不同字数区间、保底/封顶、每字随机）、固定区间模式、min=max 固定间隔、大范围（最长 60 秒）、旧版 `split_delay_ms` 兼容；
 - `main.py` 输出钩子：短文本美化、长文本分段发送、自定义替换、按条随机等待、只处理 LLM、流式跳过、非 Plain 链、发送失败回退、无 context 回退、幂等、关闭开关；
-- LLM 润色：按需触发/总是调用/关闭、短消息跳过、结构化输出跳过、天气消息拆成两段、无历史单次调用、provider 回退、失败/空输出回退、输出清洗（代码围栏/前缀/拒答/长度校验）。
+- LLM 润色：按需触发/总是调用/关闭、短消息跳过、结构化输出跳过、天气消息拆成两段、无历史单次调用、provider 回退、失败/空输出回退、输出清洗（代码围栏/前缀/拒答/长度校验）；
+- 分组配置：新版嵌套分组读取、旧版扁平配置兼容、分组值优先；`convert_quotes` 关闭时单引号转换不生效。
 
 ### 项目结构
 

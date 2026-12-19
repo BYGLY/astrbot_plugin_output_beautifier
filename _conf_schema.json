@@ -1,226 +1,315 @@
 {
-  "llm_polish_enabled": {
-    "description": "启用 LLM 模型辅助分段/加标题",
-    "type": "bool",
-    "default": false,
-    "hint": "开启后，固定规则判断不了分段（只能分出 1 段）、文本包含多个句子/换行且长度在范围内时，会调用一次润色模型重新排版；失败、超时或输出异常自动回退固定规则。只会发送当前回复文本，不携带聊天历史"
-  },
-  "llm_polish_provider_id": {
-    "description": "润色模型",
-    "type": "string",
-    "default": "",
-    "_special": "select_provider",
-    "hint": "留空时使用当前会话模型；为尽量节省 token，建议选择便宜的 flash/lite 模型（如 google_gemini/gemini-3.5-flash-lite、qianwen/qwen3.8-flash 等）"
-  },
-  "llm_polish_always": {
-    "description": "总是调用润色模型（更耗 token）",
-    "type": "bool",
-    "default": false,
-    "hint": "关闭（默认）：按需调用，省 token；开启：每次 LLM 回复都调用润色模型（仍在最少/最多字符数范围内）"
-  },
-  "llm_polish_min_chars": {
-    "description": "润色最少字符数",
-    "type": "int",
-    "default": 20,
-    "slider": {
-      "min": 0,
-      "max": 500,
-      "step": 10
-    },
-    "hint": "短于此字符数的回复不调用润色模型，避免寒暄内容浪费 token"
-  },
-  "llm_polish_max_chars": {
-    "description": "润色最多字符数",
-    "type": "int",
-    "default": 1200,
-    "slider": {
-      "min": 100,
-      "max": 4000,
-      "step": 100
-    },
-    "hint": "超过此长度的回复直接走固定规则，避免长文消耗大量 token；建议 1200-2000"
-  },
-  "enabled": {
-    "description": "启用 LLM 输出美化",
-    "type": "bool",
-    "default": true
-  },
-  "only_llm": {
-    "description": "只美化 LLM 回复；关闭后会处理所有插件/指令的文本结果",
-    "type": "bool",
-    "default": true,
-    "hint": "建议保持开启，避免影响其他插件的固定文案"
-  },
-  "replace_enabled": {
-    "description": "启用自定义词语替换",
-    "type": "bool",
-    "default": true
-  },
-  "replace_rules": {
-    "description": "文本替换规则",
-    "hint": "在分段前执行文本替换。支持 \\n（换行）\\t（制表符）\\s（空格）。",
-    "type": "template_list",
-    "default": [
-      {
-        "__template_key": "replace_rule",
-        "find": "你",
-        "replace": "主人"
-      }
-    ],
-    "templates": {
-      "replace_rule": {
-        "name": "替换规则",
-        "items": {
-          "find": {
-            "description": "查找文本",
-            "hint": "要查找的文本。",
-            "type": "string",
-            "default": ""
-          },
-          "replace": {
-            "description": "替换为",
-            "hint": "替换后的文本。留空则为删除。",
-            "type": "string",
-            "default": ""
-          }
+  "llm_polish": {
+    "description": "LLM 润色辅助",
+    "type": "object",
+    "hint": "可选：用便宜的小模型把回复分段、加短标题。默认按需调用（只有固定规则分不出段时才调用），省 token；关闭后下面的润色模型配置会自动隐藏。",
+    "items": {
+      "llm_polish_enabled": {
+        "description": "启用 LLM 模型辅助分段/加标题",
+        "type": "bool",
+        "default": false,
+        "hint": "开启后，固定规则判断不了分段（只能分出 1 段）、文本包含多个句子/换行且长度在范围内时，会调用一次润色模型重新排版；失败、超时或输出异常自动回退固定规则。只会发送当前回复文本，不携带聊天历史"
+      },
+      "llm_polish_provider_id": {
+        "description": "润色模型",
+        "type": "string",
+        "default": "",
+        "_special": "select_provider",
+        "hint": "留空时使用当前会话模型；为尽量节省 token，建议选择便宜的 flash/lite 模型（如 google_gemini/gemini-3.5-flash-lite、qianwen/qwen3.8-flash 等）",
+        "condition": {
+          "llm_polish_enabled": true
+        }
+      },
+      "llm_polish_always": {
+        "description": "总是调用润色模型（更耗 token）",
+        "type": "bool",
+        "default": false,
+        "hint": "关闭（默认）：按需调用，省 token；开启：每次 LLM 回复都调用润色模型（仍在最少/最多字符数范围内）",
+        "condition": {
+          "llm_polish_enabled": true
+        }
+      },
+      "llm_polish_min_chars": {
+        "description": "润色最少字符数",
+        "type": "int",
+        "default": 20,
+        "slider": {
+          "min": 0,
+          "max": 500,
+          "step": 10
+        },
+        "hint": "短于此字符数的回复不调用润色模型，避免寒暄内容浪费 token",
+        "condition": {
+          "llm_polish_enabled": true
+        }
+      },
+      "llm_polish_max_chars": {
+        "description": "润色最多字符数",
+        "type": "int",
+        "default": 1200,
+        "slider": {
+          "min": 100,
+          "max": 4000,
+          "step": 100
+        },
+        "hint": "超过此长度的回复直接走固定规则，避免长文消耗大量 token；建议 1200-2000",
+        "condition": {
+          "llm_polish_enabled": true
         }
       }
     }
   },
-  "clean_markdown": {
-    "description": "清理 Markdown 标记：去粗体/标题/斜体/行内代码反引号，并把链接转为“文字（URL）”",
-    "type": "bool",
-    "default": true,
-    "hint": "代码块、URL、HTML 标签不被改写；如果平台原生支持 Markdown 可关闭"
-  },
-  "convert_quotes": {
-    "description": "把英文直双引号 \"...\" 转为中文弯引号 “...”",
-    "type": "bool",
-    "default": true
-  },
-  "convert_single_quotes": {
-    "description": "把英文单引号 '...' 转为中文单引号 ‘...’（默认关闭，避免误伤英文缩写）",
-    "type": "bool",
-    "default": false
-  },
-  "convert_ellipsis": {
-    "description": "把 ... 或 。。。 转为中文省略号 ……",
-    "type": "bool",
-    "default": true
-  },
-  "normalize_punctuation": {
-    "description": "中文语境中的 , . ! ? : ; 和括号转全角，清理中文标点前后多余空格",
-    "type": "bool",
-    "default": true,
-    "hint": "不处理小数、版本号、时间、URL 和代码"
-  },
-  "normalize_whitespace": {
-    "description": "清理行尾空格、压缩过多空行并去掉首尾空白",
-    "type": "bool",
-    "default": true
-  },
-  "split_enabled": {
-    "description": "自动分段发送长回复",
-    "type": "bool",
-    "default": true
-  },
-  "split_by_sections": {
-    "description": "按标题/章节逻辑分段（推荐）",
-    "type": "bool",
-    "default": true,
-    "hint": "开启后：标题和下面的条目/解释归为同一节，介绍、解释、引用资料、列表不会被按字数切碎；只有单个章节超过“每个分段最大字符数”时才继续拆。关闭后使用旧的按长度分段行为"
-  },
-  "split_paragraphs": {
-    "description": "按空行分段（旧的按长度模式使用）",
-    "type": "bool",
-    "default": true,
-    "hint": "开启“按标题/章节逻辑分段”时由章节规则决定；关闭按章节分段后，默认每个空行段落独立成条"
-  },
-  "merge_short_headings": {
-    "description": "把短标题/引导语和下一段合并（旧行为）",
-    "type": "bool",
-    "default": false,
-    "hint": "默认关闭；开启后会把独立的短标题/引导语粘到下一节。通常保持关闭，第一段开场白才会和“基本盘”等章节分开"
-  },
-  "split_min_total_chars": {
-    "description": "回复少于多少字符时不自动分段",
-    "type": "int",
-    "default": 60,
-    "slider": {
-      "min": 0,
-      "max": 500,
-      "step": 10
+  "basic": {
+    "description": "基础设置",
+    "type": "object",
+    "hint": "插件总开关与处理范围。",
+    "items": {
+      "enabled": {
+        "description": "启用 LLM 输出美化",
+        "type": "bool",
+        "default": true
+      },
+      "only_llm": {
+        "description": "只美化 LLM 回复；关闭后会处理所有插件/指令的文本结果",
+        "type": "bool",
+        "default": true,
+        "hint": "建议保持开启，避免影响其他插件的固定文案"
+      }
     }
   },
-  "split_target_chars": {
-    "description": "单个分段/章节的最大目标字符数",
-    "type": "int",
-    "default": 500,
-    "slider": {
-      "min": 40,
-      "max": 2000,
-      "step": 10
-    },
-    "hint": "按章节分段时，章节不超过此值会整段保留；只有超长章节才按段落/句子/逗号继续拆。介绍、解释、引用资料等一般会整段保留"
-  },
-  "split_max_segments": {
-    "description": "一次回复最多拆成多少条消息",
-    "type": "int",
-    "default": 8,
-    "slider": {
-      "min": 1,
-      "max": 20,
-      "step": 1
+  "replacement": {
+    "description": "文本替换",
+    "type": "object",
+    "hint": "在分段前按规则字面量替换文本；关闭替换后下面的规则列表会自动隐藏。",
+    "items": {
+      "replace_enabled": {
+        "description": "启用自定义词语替换",
+        "type": "bool",
+        "default": true
+      },
+      "replace_rules": {
+        "description": "文本替换规则",
+        "hint": "在分段前执行文本替换。支持 \\n（换行）\\t（制表符）\\s（空格）。",
+        "type": "template_list",
+        "default": [
+          {
+            "__template_key": "replace_rule",
+            "find": "你",
+            "replace": "主人"
+          }
+        ],
+        "templates": {
+          "replace_rule": {
+            "name": "替换规则",
+            "items": {
+              "find": {
+                "description": "查找文本",
+                "hint": "要查找的文本。",
+                "type": "string",
+                "default": ""
+              },
+              "replace": {
+                "description": "替换为",
+                "hint": "替换后的文本。留空则为删除。",
+                "type": "string",
+                "default": ""
+              }
+            }
+          }
+        },
+        "condition": {
+          "replace_enabled": true
+        }
+      }
     }
   },
-  "split_delay_by_chars": {
-    "description": "根据字数多少调整随机间隔",
-    "type": "bool",
-    "default": true,
-    "hint": "开启后：等待时间 ≈ 上一段字数 × 每字随机间隔（再限制在最短/最长间隔内），长段落等更久、短段落等更短；关闭后：直接在 [最短间隔, 最长间隔] 内随机"
+  "beautify": {
+    "description": "文字美化",
+    "type": "object",
+    "hint": "引号、省略号、标点、空白与 Markdown 清理；可分别开关。",
+    "items": {
+      "clean_markdown": {
+        "description": "清理 Markdown 标记：去粗体/标题/斜体/行内代码反引号，并把链接转为“文字（URL）”",
+        "type": "bool",
+        "default": true,
+        "hint": "代码块、URL、HTML 标签不被改写；如果平台原生支持 Markdown 可关闭"
+      },
+      "convert_quotes": {
+        "description": "把英文直双引号 \"...\" 转为中文弯引号 “...”",
+        "type": "bool",
+        "default": true
+      },
+      "convert_single_quotes": {
+        "description": "把英文单引号 '...' 转为中文单引号 ‘...’（默认关闭，避免误伤英文缩写）",
+        "type": "bool",
+        "default": false,
+        "condition": {
+          "convert_quotes": true
+        }
+      },
+      "convert_ellipsis": {
+        "description": "把 ... 或 。。。 转为中文省略号 ……",
+        "type": "bool",
+        "default": true
+      },
+      "normalize_punctuation": {
+        "description": "中文语境中的 , . ! ? : ; 和括号转全角，清理中文标点前后多余空格",
+        "type": "bool",
+        "default": true,
+        "hint": "不处理小数、版本号、时间、URL 和代码"
+      },
+      "normalize_whitespace": {
+        "description": "清理行尾空格、压缩过多空行并去掉首尾空白",
+        "type": "bool",
+        "default": true
+      }
+    }
   },
-  "split_delay_per_char_min_ms": {
-    "description": "每字最小间隔（毫秒）",
-    "type": "int",
-    "default": 40,
-    "slider": {
-      "min": 0,
-      "max": 1000,
-      "step": 10
-    },
-    "hint": "按字数模式使用。例如每字随机 40-100ms、上一段 60 字，则等待约 2.4-6 秒"
-  },
-  "split_delay_per_char_max_ms": {
-    "description": "每字最大间隔（毫秒）",
-    "type": "int",
-    "default": 100,
-    "slider": {
-      "min": 0,
-      "max": 1000,
-      "step": 10
-    },
-    "hint": "每发完一段都会重新随机取一个每字间隔；与每字最小值相等时该乘数固定"
-  },
-  "split_delay_min_ms": {
-    "description": "随机间隔下限（保底，毫秒）",
-    "type": "int",
-    "default": 1000,
-    "slider": {
-      "min": 0,
-      "max": 60000,
-      "step": 500
-    },
-    "hint": "按字数算出的等待不会低于此值；关闭“根据字数”后作为随机区间的最小值；最长可设 60000ms（60 秒）"
-  },
-  "split_delay_max_ms": {
-    "description": "随机间隔上限（封顶，毫秒）",
-    "type": "int",
-    "default": 30000,
-    "slider": {
-      "min": 0,
-      "max": 60000,
-      "step": 500
-    },
-    "hint": "按字数算出的等待不会高于此值；最长 60000ms（60 秒）；与最小值相等时退化为固定间隔"
+  "segmentation": {
+    "description": "自动分段与发送间隔",
+    "type": "object",
+    "hint": "按章节逻辑自动分成多条消息，并按上一段字数随机等待；关闭自动分段后，下面的章节、长度、随机间隔配置会自动隐藏。",
+    "items": {
+      "split_enabled": {
+        "description": "自动分段发送长回复",
+        "type": "bool",
+        "default": true
+      },
+      "split_by_sections": {
+        "description": "按标题/章节逻辑分段（推荐）",
+        "type": "bool",
+        "default": true,
+        "hint": "开启后：标题和下面的条目/解释归为同一节，介绍、解释、引用资料、列表不会被按字数切碎；只有单个章节超过“每个分段最大字符数”时才继续拆。关闭后使用旧的按长度分段行为",
+        "condition": {
+          "split_enabled": true
+        }
+      },
+      "split_paragraphs": {
+        "description": "按空行分段（旧的按长度模式使用）",
+        "type": "bool",
+        "default": true,
+        "hint": "开启“按标题/章节逻辑分段”时由章节规则决定；关闭按章节分段后，默认每个空行段落独立成条",
+        "condition": {
+          "split_enabled": true,
+          "split_by_sections": false
+        }
+      },
+      "merge_short_headings": {
+        "description": "把短标题/引导语和下一段合并（旧行为）",
+        "type": "bool",
+        "default": false,
+        "hint": "默认关闭；开启后会把独立的短标题/引导语粘到下一节。通常保持关闭，第一段开场白才会和“基本盘”等章节分开",
+        "condition": {
+          "split_enabled": true
+        }
+      },
+      "split_min_total_chars": {
+        "description": "回复少于多少字符时不自动分段",
+        "type": "int",
+        "default": 60,
+        "slider": {
+          "min": 0,
+          "max": 500,
+          "step": 10
+        },
+        "condition": {
+          "split_enabled": true
+        }
+      },
+      "split_target_chars": {
+        "description": "单个分段/章节的最大目标字符数",
+        "type": "int",
+        "default": 500,
+        "slider": {
+          "min": 40,
+          "max": 2000,
+          "step": 10
+        },
+        "hint": "按章节分段时，章节不超过此值会整段保留；只有超长章节才按段落/句子/逗号继续拆。介绍、解释、引用资料等一般会整段保留",
+        "condition": {
+          "split_enabled": true
+        }
+      },
+      "split_max_segments": {
+        "description": "一次回复最多拆成多少条消息",
+        "type": "int",
+        "default": 8,
+        "slider": {
+          "min": 1,
+          "max": 20,
+          "step": 1
+        },
+        "condition": {
+          "split_enabled": true
+        }
+      },
+      "split_delay_by_chars": {
+        "description": "根据字数多少调整随机间隔",
+        "type": "bool",
+        "default": true,
+        "hint": "开启后：等待时间 ≈ 上一段字数 × 每字随机间隔（再限制在最短/最长间隔内），长段落等更久、短段落等更短；关闭后：直接在 [最短间隔, 最长间隔] 内随机",
+        "condition": {
+          "split_enabled": true
+        }
+      },
+      "split_delay_per_char_min_ms": {
+        "description": "每字最小间隔（毫秒）",
+        "type": "int",
+        "default": 40,
+        "slider": {
+          "min": 0,
+          "max": 1000,
+          "step": 10
+        },
+        "hint": "按字数模式使用。例如每字随机 40-100ms、上一段 60 字，则等待约 2.4-6 秒",
+        "condition": {
+          "split_enabled": true,
+          "split_delay_by_chars": true
+        }
+      },
+      "split_delay_per_char_max_ms": {
+        "description": "每字最大间隔（毫秒）",
+        "type": "int",
+        "default": 100,
+        "slider": {
+          "min": 0,
+          "max": 1000,
+          "step": 10
+        },
+        "hint": "每发完一段都会重新随机取一个每字间隔；与每字最小值相等时该乘数固定",
+        "condition": {
+          "split_enabled": true,
+          "split_delay_by_chars": true
+        }
+      },
+      "split_delay_min_ms": {
+        "description": "随机间隔下限（保底，毫秒）",
+        "type": "int",
+        "default": 1000,
+        "slider": {
+          "min": 0,
+          "max": 60000,
+          "step": 500
+        },
+        "hint": "按字数算出的等待不会低于此值；关闭“根据字数”后作为随机区间的最小值；最长可设 60000ms（60 秒）",
+        "condition": {
+          "split_enabled": true
+        }
+      },
+      "split_delay_max_ms": {
+        "description": "随机间隔上限（封顶，毫秒）",
+        "type": "int",
+        "default": 30000,
+        "slider": {
+          "min": 0,
+          "max": 60000,
+          "step": 500
+        },
+        "hint": "按字数算出的等待不会高于此值；最长 60000ms（60 秒）；与最小值相等时退化为固定间隔",
+        "condition": {
+          "split_enabled": true
+        }
+      }
+    }
   }
 }

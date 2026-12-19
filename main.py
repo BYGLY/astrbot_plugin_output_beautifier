@@ -40,7 +40,7 @@ except ImportError:  # 方便直接作为脚本/测试模块加载
         split_messages,
     )
 
-PLUGIN_VERSION = "1.3.1"
+PLUGIN_VERSION = "1.4.0"
 
 # LLM 润色：只发一次、无历史上下文、输入/输出都尽量短。
 LLM_POLISH_SYSTEM_PROMPT = (
@@ -53,6 +53,45 @@ LLM_POLISH_SYSTEM_PROMPT = (
 )
 LLM_POLISH_MAX_TOKENS = 256
 LLM_POLISH_TIMEOUT_SEC = 15
+
+# WebUI 分组配置：同一组内的相似选项放在同一张卡片里，子选项按开关条件显示。
+CONFIG_GROUPS: dict[str, tuple[str, ...]] = {
+    "llm_polish": (
+        "llm_polish_enabled",
+        "llm_polish_provider_id",
+        "llm_polish_always",
+        "llm_polish_min_chars",
+        "llm_polish_max_chars",
+    ),
+    "basic": ("enabled", "only_llm"),
+    "replacement": ("replace_enabled", "replace_rules"),
+    "beautify": (
+        "clean_markdown",
+        "convert_quotes",
+        "convert_single_quotes",
+        "convert_ellipsis",
+        "normalize_punctuation",
+        "normalize_whitespace",
+    ),
+    "segmentation": (
+        "split_enabled",
+        "split_paragraphs",
+        "split_by_sections",
+        "merge_short_headings",
+        "split_min_total_chars",
+        "split_target_chars",
+        "split_max_segments",
+        "split_delay_by_chars",
+        "split_delay_per_char_min_ms",
+        "split_delay_per_char_max_ms",
+        "split_delay_min_ms",
+        "split_delay_max_ms",
+        "split_delay_ms",
+    ),
+}
+_KEY_TO_GROUP: dict[str, str] = {
+    key: group for group, keys in CONFIG_GROUPS.items() for key in keys
+}
 
 
 def _has_multiple_sentences_or_lines(text: str) -> bool:
@@ -107,9 +146,22 @@ class OutputBeautifier(Star):
         self.config = config if config is not None else {}
 
     def _cfg(self, key: str, default: Any = None) -> Any:
+        """读取配置；兼容新版分组配置与旧版扁平配置。
+
+        新版 WebUI 把选项按 llm_polish / basic / replacement / beautify /
+        segmentation 分组保存；旧版是扁平键。分组值优先，其次才是旧扁平键。
+        """
         try:
-            value = self.config.get(key, default)
-            return default if value is None else value
+            group = _KEY_TO_GROUP.get(key)
+            if group:
+                section = self.config.get(group)
+                if isinstance(section, dict) and key in section:
+                    value = section[key]
+                    return default if value is None else value
+            if key in self.config:
+                value = self.config[key]
+                return default if value is None else value
+            return default
         except Exception:
             return default
 

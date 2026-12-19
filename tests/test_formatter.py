@@ -61,6 +61,13 @@ class TestQuotes(unittest.TestCase):
         out = beautify_text("他说:'你好'", {"convert_single_quotes": True})
         self.assertEqual(out, "他说：‘你好’")
 
+    def test_single_quotes_need_double_quote_feature_enabled(self):
+        # convert_quotes 是“引号转换”总开关；关闭后单引号也不转
+        out = beautify_text(
+            "他说:'你好'", {"convert_quotes": False, "convert_single_quotes": True}
+        )
+        self.assertEqual(out, "他说：'你好'")
+
     def test_english_apostrophe_not_single_quote(self):
         out = beautify_text("Don't stop, it's fine.", {"convert_single_quotes": True})
         self.assertEqual(out, "Don't stop, it's fine.")

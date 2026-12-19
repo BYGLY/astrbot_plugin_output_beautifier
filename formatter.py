@@ -464,8 +464,6 @@ def beautify_text(text: str, options: dict[str, Any] | None = None) -> str:
         protected = _convert_quotes(
             protected, single=opts["convert_single_quotes"]
         )
-    elif opts["convert_single_quotes"]:
-        protected = _convert_quotes(protected, single=True)
 
     if opts["convert_ellipsis"]:
         protected = _convert_ellipsis(protected)

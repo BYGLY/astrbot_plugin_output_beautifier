@@ -2,6 +2,7 @@
 """AstrBot 输出钩子测试（AstrBot 接口桩，不需要安装 AstrBot）。"""
 
 import asyncio
+import copy
 import importlib.util
 import sys
 import types
@@ -141,41 +142,62 @@ class Image:
 
 
 DEFAULT_CONFIG = {
-    "enabled": True,
-    "only_llm": True,
-    "replace_enabled": True,
-    "replace_rules": [
-        {"__template_key": "replace_rule", "find": "你", "replace": "主人"}
-    ],
-    "clean_markdown": True,
-    "convert_quotes": True,
-    "convert_single_quotes": False,
-    "convert_ellipsis": True,
-    "normalize_punctuation": True,
-    "normalize_whitespace": True,
-    "split_enabled": True,
-    "split_paragraphs": True,
-    "split_by_sections": True,
-    "merge_short_headings": False,
-    "split_min_total_chars": 60,
-    "split_target_chars": 500,
-    "split_max_segments": 8,
-    "split_delay_by_chars": True,
-    "split_delay_per_char_min_ms": 40,
-    "split_delay_per_char_max_ms": 100,
-    "split_delay_min_ms": 0,
-    "split_delay_max_ms": 0,
-    "llm_polish_enabled": False,
-    "llm_polish_provider_id": "",
-    "llm_polish_always": False,
-    "llm_polish_min_chars": 20,
-    "llm_polish_max_chars": 1200,
+    "llm_polish": {
+        "llm_polish_enabled": False,
+        "llm_polish_provider_id": "",
+        "llm_polish_always": False,
+        "llm_polish_min_chars": 20,
+        "llm_polish_max_chars": 1200,
+    },
+    "basic": {
+        "enabled": True,
+        "only_llm": True,
+    },
+    "replacement": {
+        "replace_enabled": True,
+        "replace_rules": [
+            {"__template_key": "replace_rule", "find": "你", "replace": "主人"}
+        ],
+    },
+    "beautify": {
+        "clean_markdown": True,
+        "convert_quotes": True,
+        "convert_single_quotes": False,
+        "convert_ellipsis": True,
+        "normalize_punctuation": True,
+        "normalize_whitespace": True,
+    },
+    "segmentation": {
+        "split_enabled": True,
+        "split_paragraphs": True,
+        "split_by_sections": True,
+        "merge_short_headings": False,
+        "split_min_total_chars": 60,
+        "split_target_chars": 500,
+        "split_max_segments": 8,
+        "split_delay_by_chars": True,
+        "split_delay_per_char_min_ms": 40,
+        "split_delay_per_char_max_ms": 100,
+        "split_delay_min_ms": 0,
+        "split_delay_max_ms": 0,
+    },
 }
 
 
 def make_plugin(context=None, **overrides):
-    config = dict(DEFAULT_CONFIG)
-    config.update(overrides)
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    for key, value in overrides.items():
+        if key in config and isinstance(config[key], dict):
+            config[key].update(value)
+            continue
+        placed = False
+        for section in config.values():
+            if isinstance(section, dict) and key in section:
+                section[key] = value
+                placed = True
+                break
+        if not placed:
+            config[key] = value
     return mod.OutputBeautifier(context, config)
 
 
@@ -326,8 +348,8 @@ class TestHook(unittest.TestCase):
             split_delay_ms=150,
             split_min_total_chars=1,
         )
-        plugin.config.pop("split_delay_min_ms", None)
-        plugin.config.pop("split_delay_max_ms", None)
+        plugin.config["segmentation"].pop("split_delay_min_ms", None)
+        plugin.config["segmentation"].pop("split_delay_max_ms", None)
         sleeps = []
 
         async def fake_sleep(seconds):
@@ -481,6 +503,26 @@ class TestHook(unittest.TestCase):
         )
         self.assertIsNone(mod._sanitize_llm_polish_output("", "你好，世界。"))
         self.assertIsNone(mod._sanitize_llm_polish_output("抱歉，我无法处理。", "你好，世界。"))
+
+    def test_config_groups_nested_and_legacy(self):
+        nested = mod.OutputBeautifier(
+            FakeContext(),
+            {
+                "basic": {"enabled": False, "only_llm": False},
+                "segmentation": {"split_target_chars": 200},
+            },
+        )
+        self.assertFalse(nested._cfg("enabled"))
+        self.assertEqual(nested._cfg("split_target_chars"), 200)
+        flat = mod.OutputBeautifier(
+            FakeContext(), {"enabled": False, "split_target_chars": 123}
+        )
+        self.assertFalse(flat._cfg("enabled"))
+        self.assertEqual(flat._cfg("split_target_chars"), 123)
+        both = mod.OutputBeautifier(
+            None, {"segmentation": {"split_target_chars": 200}, "split_target_chars": 100}
+        )
+        self.assertEqual(both._cfg("split_target_chars"), 200)
 
     def test_only_llm_skips_other_results(self):
         ctx = FakeContext()
