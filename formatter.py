@@ -1,0 +1,428 @@
+# -*- coding: utf-8 -*-
+"""LLM 回复文本美化与分段的纯函数实现。
+
+这个模块不依赖 AstrBot，方便单元测试；main.py 只负责接入 AstrBot 的输出钩子。
+
+设计原则：
+- 代码块、行内代码、URL、HTML 标签不改写、不拆开；
+- 中文上下文中的直引号、省略号和半角标点做保守规范化；
+- 自动分段优先按空行（段落），过长段落再按句子切分，避免切断句子/链接/代码；
+- 所有转换都可用选项关闭，且尽量保持可逆/可预期。
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+TOKEN_START = "\ue000"
+TOKEN_END = "\ue001"
+TOKEN_RE = re.compile(f"{TOKEN_START}(\\d+){TOKEN_END}")
+_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+
+# fenced code block: ``` or ~~~ ... matching closing fence
+_FENCE_RE = re.compile(
+    r"(?ms)^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n.*?^[ \t]{0,3}\1[ \t]*$"
+)
+# 行内代码、HTML 标签、URL（URL 不跨空白/括号/中文标点）
+_INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
+_HTML_TAG_RE = re.compile(r"</?[A-Za-z][^>\n]*>")
+_URL_RE = re.compile(r"https?://[^\s<>()\[\]\"'，。！？；：、]+")
+
+DEFAULT_OPTIONS: dict[str, Any] = {
+    "clean_markdown": True,
+    "convert_quotes": True,
+    "convert_single_quotes": False,
+    "convert_ellipsis": True,
+    "normalize_punctuation": True,
+    "normalize_whitespace": True,
+    "split_enabled": True,
+    "split_paragraphs": True,
+    "split_min_total_chars": 60,
+    "split_target_chars": 120,
+    "split_max_segments": 6,
+    "split_delay_ms": 250,
+}
+
+
+def _as_bool(value: Any, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on", "是", "开", "启用"}
+    return bool(value)
+
+
+def _as_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def normalize_options(options: dict[str, Any] | None = None) -> dict[str, Any]:
+    """用默认值补齐并规范化选项，避免插件配置缺字段时出错。"""
+    raw = options or {}
+    result = dict(DEFAULT_OPTIONS)
+    for key, default in DEFAULT_OPTIONS.items():
+        if key not in raw:
+            continue
+        if isinstance(default, bool):
+            result[key] = _as_bool(raw[key], default)
+        elif isinstance(default, int):
+            result[key] = _as_int(raw[key], default)
+        else:
+            result[key] = raw[key]
+    result["split_min_total_chars"] = max(0, min(500, int(result["split_min_total_chars"])))
+    result["split_target_chars"] = max(40, min(500, int(result["split_target_chars"])))
+    result["split_max_segments"] = max(1, min(20, int(result["split_max_segments"])))
+    result["split_delay_ms"] = max(0, min(3000, int(result["split_delay_ms"])))
+    return result
+
+
+def _is_cjk(ch: str) -> bool:
+    return bool(ch) and bool(_CJK_RE.match(ch))
+
+
+def _stash(text: str, spans: list[str], value: str) -> str:
+    token = f"{TOKEN_START}{len(spans)}{TOKEN_END}"
+    spans.append(value)
+    return token
+
+
+def _protect(text: str, strip_inline_code: bool) -> tuple[str, list[str]]:
+    """把代码块/行内代码/HTML/URL 替换成占位符。"""
+    spans: list[str] = []
+
+    def fence_repl(match: re.Match[str]) -> str:
+        return _stash(text, spans, match.group(0))
+
+    text = _FENCE_RE.sub(fence_repl, text)
+
+    def inline_repl(match: re.Match[str]) -> str:
+        # clean_markdown=true 时去掉反引号、保留内容并保护其不被改写；
+        # clean_markdown=false 时保留反引号整体。
+        value = match.group(1) if strip_inline_code else match.group(0)
+        return _stash(text, spans, value)
+
+    text = _INLINE_CODE_RE.sub(inline_repl, text)
+    text = _HTML_TAG_RE.sub(lambda m: _stash(text, spans, m.group(0)), text)
+    text = _URL_RE.sub(lambda m: _stash(text, spans, m.group(0)), text)
+    return text, spans
+
+
+def _restore(text: str, spans: list[str]) -> str:
+    if not spans:
+        return text
+
+    def repl(match: re.Match[str]) -> str:
+        try:
+            return spans[int(match.group(1))]
+        except (ValueError, IndexError):
+            return match.group(0)
+
+    return TOKEN_RE.sub(repl, text)
+
+
+def _restored_len(text: str, spans: list[str]) -> int:
+    return len(_restore(text, spans))
+
+
+def _clean_markdown(text: str) -> str:
+    """把 QQ 等纯文本平台中难看的 Markdown 标记清理成可读文本。
+
+    保留代码块、列表标记、引用块、缩进；去掉粗体/斜体/删除线标记、
+    标题 #、行内代码反引号，并把 `[文字](URL)` 转为 `文字（URL）`。
+    URL 此时已经是占位符。
+    """
+    # 标题
+    text = re.sub(r"(?m)^[ \t]{0,3}#{1,6}[ \t]+", "", text)
+    text = re.sub(r"(?m)[ \t]+#{1,6}[ \t]*$", "", text)
+
+    # Markdown 链接（URL 已被保护成占位符）
+    def link_repl(match: re.Match[str]) -> str:
+        label = match.group(1).strip()
+        target = match.group(2)
+        if not label:
+            return target
+        return f"{label}（{target}）"
+
+    text = re.sub(
+        r"(?<!!)\[([^\]\n]+)\]\((" + TOKEN_START + r"\d+" + TOKEN_END + r")\)",
+        link_repl,
+        text,
+    )
+
+    # 粗体 / 删除线（限制边界，避免误伤 2**3 之类）
+    text = re.sub(
+        r"(?<![A-Za-z0-9*])\*\*(?=\S)([^\n]*?\S)\*\*(?![A-Za-z0-9*])",
+        r"\1",
+        text,
+    )
+    text = re.sub(
+        r"(?<![A-Za-z0-9_])__(?=\S)([^\n]*?\S)__(?![A-Za-z0-9_])",
+        r"\1",
+        text,
+    )
+    text = re.sub(r"~~(?=\S)([^\n]*?\S)~~", r"\1", text)
+
+    # 斜体：只用保守边界，避免把乘法/下划线变量吃掉
+    text = re.sub(
+        r"(?<![A-Za-z0-9*])\*(?!\s)([^*\n]{1,80}?)(?<!\s)\*(?![A-Za-z0-9*])",
+        r"\1",
+        text,
+    )
+    text = re.sub(
+        r"(?<![A-Za-z0-9_])_(?!\s)([^_\n]{1,80}?)(?<!\s)_(?![A-Za-z0-9_])",
+        r"\1",
+        text,
+    )
+
+    return text
+
+
+def _convert_quotes(text: str, *, single: bool) -> str:
+    chars = list(text)
+
+    double_positions = [i for i, ch in enumerate(text) if ch == '"']
+    for pair in range(len(double_positions) // 2):
+        chars[double_positions[2 * pair]] = "“"
+        chars[double_positions[2 * pair + 1]] = "”"
+
+    if single:
+        candidates: list[int] = []
+        for i, ch in enumerate(text):
+            if ch != "'":
+                continue
+            prev = text[i - 1] if i > 0 else ""
+            nxt = text[i + 1] if i + 1 < len(text) else ""
+            # 英文缩写/所有格（don't、it's）不改
+            if prev.isascii() and prev.isalnum() and nxt.isascii() and nxt.isalnum():
+                continue
+            # 英寸/角分等数字相邻的情况不动
+            if prev.isdigit() and nxt.isdigit():
+                continue
+            candidates.append(i)
+        for pair in range(len(candidates) // 2):
+            chars[candidates[2 * pair]] = "‘"
+            chars[candidates[2 * pair + 1]] = "’"
+
+    return "".join(chars)
+
+
+def _convert_ellipsis(text: str) -> str:
+    text = re.sub(r"(?<!\.)\.{3,}(?!\.)", "……", text)
+    text = re.sub(r"。{3,}", "……", text)
+    return text
+
+
+def _normalize_punctuation(text: str) -> str:
+    chars = list(text)
+    for i, ch in enumerate(chars):
+        prev = chars[i - 1] if i > 0 else ""
+        nxt = chars[i + 1] if i + 1 < len(chars) else ""
+        adjacent_cjk = _is_cjk(prev) or _is_cjk(nxt)
+
+        if ch == "," and adjacent_cjk:
+            chars[i] = "，"
+        elif ch == "!" and adjacent_cjk:
+            chars[i] = "！"
+        elif ch == "?" and adjacent_cjk:
+            chars[i] = "？"
+        elif ch == ":" and adjacent_cjk:
+            chars[i] = "："
+        elif ch == ";" and adjacent_cjk:
+            chars[i] = "；"
+        elif ch == "." and adjacent_cjk:
+            # 避开小数、版本号、有序列表 1. 、英文缩写
+            if prev.isdigit() or nxt.isdigit():
+                continue
+            if prev == "." or nxt == ".":
+                continue
+            chars[i] = "。"
+        elif ch == "(" and _is_cjk(nxt):
+            chars[i] = "（"
+        elif ch == ")" and _is_cjk(prev):
+            chars[i] = "）"
+
+    text = "".join(chars)
+    # 中文标点前后多余的空格
+    text = re.sub(r"[ \t]+([，。！？；：、）】》」』])", r"\1", text)
+    text = re.sub(r"([（【《「『])[ \t]+", r"\1", text)
+    text = re.sub(r"([，。！？；：、])[ \t]+", r"\1", text)
+    return text
+
+
+def _normalize_whitespace(text: str) -> str:
+    lines = [line.rstrip() for line in text.splitlines()]
+    text = "\n".join(lines)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def beautify_text(text: str, options: dict[str, Any] | None = None) -> str:
+    """美化一段 LLM 输出文本（不负责分段发送）。"""
+    if not text:
+        return text
+    opts = normalize_options(options)
+
+    protected, spans = _protect(text, strip_inline_code=opts["clean_markdown"])
+
+    if opts["clean_markdown"]:
+        protected = _clean_markdown(protected)
+
+    if opts["convert_quotes"]:
+        protected = _convert_quotes(
+            protected, single=opts["convert_single_quotes"]
+        )
+    elif opts["convert_single_quotes"]:
+        protected = _convert_quotes(protected, single=True)
+
+    if opts["convert_ellipsis"]:
+        protected = _convert_ellipsis(protected)
+
+    if opts["normalize_punctuation"]:
+        protected = _normalize_punctuation(protected)
+
+    if opts["normalize_whitespace"]:
+        protected = _normalize_whitespace(protected)
+
+    restored = _restore(protected, spans)
+    if not restored.strip():
+        return text
+    return restored
+
+
+_SENTENCE_UNIT_RE = re.compile(
+    r".*?(?:[。！？!?…]+[”’」』】）)]*|\n)|.+$",
+    re.S,
+)
+
+
+def _split_units(block: str) -> list[str]:
+    units = [unit for unit in _SENTENCE_UNIT_RE.findall(block) if unit]
+    return units or [block]
+
+
+def _hard_split(text: str, spans: list[str], target: int) -> list[str]:
+    """极长的无句读片段按占位符/字符切分；不会把 URL/代码占位符切开。"""
+    tokens = re.findall(
+        f"{TOKEN_START}\\d+{TOKEN_END}|.", text, flags=re.S
+    )
+    chunks: list[str] = []
+    current = ""
+    for token in tokens:
+        if current and _restored_len(current + token, spans) > target:
+            chunks.append(current)
+            current = token
+        else:
+            current += token
+    if current:
+        chunks.append(current)
+    return chunks or [text]
+
+
+def _split_block(block: str, spans: list[str], target: int) -> list[str]:
+    if _restored_len(block, spans) <= target:
+        return [block]
+
+    # 代码块/行内代码整体作为一个占位符时不拆
+    if TOKEN_RE.fullmatch(block.strip()):
+        match = TOKEN_RE.fullmatch(block.strip())
+        if match:
+            value = spans[int(match.group(1))] if int(match.group(1)) < len(spans) else ""
+            if "\n" in value or len(value) > target:
+                return [block]
+
+    chunks: list[str] = []
+    current = ""
+    for unit in _split_units(block):
+        parts = [unit] if _restored_len(unit, spans) <= target else _hard_split(unit, spans, target)
+        for part in parts:
+            if not current:
+                current = part
+            elif _restored_len(current + part, spans) <= target:
+                current += part
+            else:
+                chunks.append(current)
+                current = part
+    if current:
+        chunks.append(current)
+    return chunks or [block]
+
+
+def _looks_like_heading(block: str) -> bool:
+    """判断一个短段落是否像标题/引导语，应和下一段合并而不是单独成条。"""
+    text = block.strip()
+    if not text or "\n" in text or len(text) > 24:
+        return False
+    if TOKEN_RE.fullmatch(text):
+        return False
+    if any(p in text for p in "。！？!?…"):
+        return False
+    if text.startswith(("- ", "* ", "+ ", "> ", "|")):
+        return False
+    if re.match(r"^\d+[.)、]\s*", text):
+        return False
+    return True
+
+
+def _merge_to_limit(chunks: list[str], spans: list[str], max_segments: int) -> list[str]:
+    while len(chunks) > max_segments:
+        best = min(
+            range(len(chunks) - 1),
+            key=lambda i: _restored_len(chunks[i] + "\n\n" + chunks[i + 1], spans),
+        )
+        chunks[best : best + 2] = [chunks[best] + "\n\n" + chunks[best + 1]]
+    return chunks
+
+
+def split_messages(
+    text: str, options: dict[str, Any] | None = None
+) -> list[str]:
+    """把美化后的文本按段落/句子拆成适合多条发送的片段。
+
+    返回至少一个字符串；当 split_enabled=false、总长小于
+    split_min_total_chars，或只产生一个片段时，返回 [text]。
+    """
+    if not text or not text.strip():
+        return [text]
+    opts = normalize_options(options)
+    if not opts["split_enabled"]:
+        return [text]
+    if len(text.strip()) < opts["split_min_total_chars"]:
+        return [text]
+
+    target = opts["split_target_chars"]
+    protected, spans = _protect(text, strip_inline_code=False)
+
+    if opts["split_paragraphs"]:
+        blocks = [
+            block.strip()
+            for block in re.split(r"\n[ \t]*\n+", protected)
+            if block.strip()
+        ]
+        # 标题/引导语短段落跟着下一段，避免“标题”单独占一条消息。
+        merged_blocks: list[str] = []
+        for block in blocks:
+            if merged_blocks and _looks_like_heading(merged_blocks[-1]):
+                merged_blocks[-1] = merged_blocks[-1] + "\n\n" + block
+            else:
+                merged_blocks.append(block)
+        blocks = merged_blocks
+    else:
+        blocks = [protected.strip()]
+
+    chunks: list[str] = []
+    for block in blocks:
+        chunks.extend(_split_block(block, spans, target))
+
+    chunks = _merge_to_limit(chunks, spans, opts["split_max_segments"])
+
+    restored = [_restore(chunk, spans).strip() for chunk in chunks]
+    restored = [chunk for chunk in restored if chunk]
+    if len(restored) <= 1:
+        return [text]
+    return restored

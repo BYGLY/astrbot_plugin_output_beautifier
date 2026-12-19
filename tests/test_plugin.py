@@ -1,0 +1,279 @@
+# -*- coding: utf-8 -*-
+"""AstrBot 输出钩子测试（AstrBot 接口桩，不需要安装 AstrBot）。"""
+
+import asyncio
+import importlib.util
+import sys
+import types
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+
+def _install_astrbot_stubs():
+    class Plain:
+        def __init__(self, text=""):
+            self.text = text
+
+    class MessageChain:
+        def __init__(self, chain=None):
+            self.chain = list(chain or [])
+
+    class AstrMessageEvent:
+        pass
+
+    class _Filter:
+        @staticmethod
+        def on_decorating_result(*args, **kwargs):
+            def decorator(func):
+                return func
+
+            return decorator
+
+    logger = types.SimpleNamespace(
+        error=lambda *a, **k: None,
+        warning=lambda *a, **k: None,
+        info=lambda *a, **k: None,
+        debug=lambda *a, **k: None,
+    )
+
+    class Star:
+        def __init__(self, context=None):
+            self.context = context
+
+    astrbot = types.ModuleType("astrbot")
+    astrbot.__path__ = []
+
+    api = types.ModuleType("astrbot.api")
+    api.AstrBotConfig = dict
+    api.logger = logger
+
+    event_mod = types.ModuleType("astrbot.api.event")
+    event_mod.AstrMessageEvent = AstrMessageEvent
+    event_mod.MessageChain = MessageChain
+    event_mod.filter = _Filter
+
+    components = types.ModuleType("astrbot.api.message_components")
+    components.Plain = Plain
+
+    star_mod = types.ModuleType("astrbot.api.star")
+    star_mod.Context = type("Context", (), {})
+    star_mod.Star = Star
+
+    sys.modules["astrbot"] = astrbot
+    sys.modules["astrbot.api"] = api
+    sys.modules["astrbot.api.event"] = event_mod
+    sys.modules["astrbot.api.message_components"] = components
+    sys.modules["astrbot.api.star"] = star_mod
+
+
+_install_astrbot_stubs()
+
+from astrbot.api.event import MessageChain  # noqa: E402
+from astrbot.api.message_components import Plain  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("output_beautifier_under_test", ROOT / "main.py")
+mod = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = mod
+_spec.loader.exec_module(mod)
+
+
+class FakeResult:
+    def __init__(self, text="", *, llm=True, streaming=False, chain=None):
+        self.chain = chain if chain is not None else [Plain(text)]
+        self._llm = llm
+        self.async_stream = object() if streaming else None
+        self.result_content_type = types.SimpleNamespace(
+            name="STREAMING_FINISH" if streaming else ("LLM_RESULT" if llm else "GENERAL_RESULT")
+        )
+
+    def is_llm_result(self):
+        return self._llm
+
+
+class FakeEvent:
+    def __init__(self, result, umo="bot:GroupMessage:123"):
+        self.result = result
+        self.unified_msg_origin = umo
+
+    def get_result(self):
+        return self.result
+
+
+class FakeContext:
+    def __init__(self, fail_at=None):
+        self.sent = []
+        self.fail_at = fail_at
+
+    async def send_message(self, umo, chain):
+        if self.fail_at is not None and len(self.sent) == self.fail_at:
+            raise RuntimeError("send failed")
+        self.sent.append(("".join(c.text for c in chain.chain if isinstance(c, Plain)), umo))
+
+
+class Image:
+    """非 Plain 组件占位。"""
+
+
+DEFAULT_CONFIG = {
+    "enabled": True,
+    "only_llm": True,
+    "clean_markdown": True,
+    "convert_quotes": True,
+    "convert_single_quotes": False,
+    "convert_ellipsis": True,
+    "normalize_punctuation": True,
+    "normalize_whitespace": True,
+    "split_enabled": True,
+    "split_paragraphs": True,
+    "split_min_total_chars": 60,
+    "split_target_chars": 120,
+    "split_max_segments": 6,
+    "split_delay_ms": 0,
+}
+
+
+def make_plugin(context=None, **overrides):
+    config = dict(DEFAULT_CONFIG)
+    config.update(overrides)
+    return mod.OutputBeautifier(context, config)
+
+
+def run_hook(plugin, event):
+    asyncio.run(plugin.on_decorating_result(event))
+
+
+class TestHook(unittest.TestCase):
+    def test_short_llm_text_beautified_without_split(self):
+        ctx = FakeContext()
+        plugin = make_plugin(ctx)
+        result = FakeResult('他说："你好"...')
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(result.chain[0].text, "他说：“你好”……")
+        self.assertEqual(ctx.sent, [])
+
+    def test_long_text_split_and_send(self):
+        ctx = FakeContext()
+        plugin = make_plugin(ctx)
+        text = (
+            "第一段内容比较短。\n\n"
+            "第二段内容也比较短，但是两段加起来超过六十字了吧？这样应该会被分成两条消息发送出去，看起来更舒服。"
+        )
+        result = FakeResult(text)
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(len(ctx.sent), 1)
+        self.assertTrue(ctx.sent[0][0].startswith("第一段内容比较短。"))
+        self.assertTrue(result.chain[0].text.startswith("第二段内容也比较短"))
+        combined = ctx.sent[0][0] + "\n\n" + result.chain[0].text
+        self.assertEqual(combined, text)
+
+    def test_delay_option_zero(self):
+        ctx = FakeContext()
+        plugin = make_plugin(ctx, split_delay_ms=0, split_min_total_chars=10)
+        text = "\n\n".join(["第一段。", "第二段。", "第三段。"] * 3)
+        result = FakeResult(text)
+        run_hook(plugin, FakeEvent(result))
+        self.assertGreater(len(ctx.sent), 0)
+
+    def test_only_llm_skips_other_results(self):
+        ctx = FakeContext()
+        plugin = make_plugin(ctx)
+        result = FakeResult('"固定文案"', llm=False)
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(result.chain[0].text, '"固定文案"')
+        self.assertEqual(ctx.sent, [])
+
+    def test_only_llm_false_processes_other_results(self):
+        ctx = FakeContext()
+        plugin = make_plugin(ctx, only_llm=False)
+        result = FakeResult('"固定文案"', llm=False)
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(result.chain[0].text, "“固定文案”")
+
+    def test_streaming_skipped(self):
+        ctx = FakeContext()
+        plugin = make_plugin(ctx)
+        result = FakeResult('"流式"', streaming=True)
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(result.chain[0].text, '"流式"')
+        self.assertEqual(ctx.sent, [])
+
+    def test_non_plain_chain_only_beautifies_text(self):
+        ctx = FakeContext()
+        plugin = make_plugin(ctx)
+        result = FakeResult(chain=[Image(), Plain('看"这里"'), Image()])
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(len(result.chain), 3)
+        self.assertIsInstance(result.chain[0], Image)
+        self.assertEqual(result.chain[1].text, "看“这里”")
+        self.assertEqual(ctx.sent, [])
+
+    def test_split_disabled(self):
+        ctx = FakeContext()
+        plugin = make_plugin(ctx, split_enabled=False)
+        text = "第一段。\n\n第二段，" * 20
+        result = FakeResult(text)
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(ctx.sent, [])
+        self.assertEqual(result.chain[0].text, text)
+
+    def test_no_context_falls_back_to_single_message(self):
+        plugin = make_plugin(None)
+        text = "第一段。\n\n第二段内容比较长一些，应该被自动分段，但是这里没有 context 可以发送。" * 2
+        result = FakeResult(text)
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(len(result.chain), 1)
+        self.assertIn("第一段。", result.chain[0].text)
+
+    def test_send_failure_falls_back_to_remaining(self):
+        ctx = FakeContext(fail_at=0)
+        plugin = make_plugin(ctx)
+        text = "第一段内容。\n\n第二段内容比较长，这里测试发送失败时的回退逻辑，不能丢失正文。" * 3
+        result = FakeResult(text)
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(ctx.sent, [])
+        self.assertEqual(len(result.chain), 1)
+        self.assertIn("第一段内容。", result.chain[0].text)
+
+    def test_send_partial_failure_keeps_remaining(self):
+        ctx = FakeContext(fail_at=1)
+        plugin = make_plugin(ctx, split_max_segments=4)
+        text = "\n\n".join(["第一段。", "第二段。", "第三段。", "第四段。"] * 3)
+        result = FakeResult(text)
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(len(ctx.sent), 1)
+        remaining = result.chain[0].text
+        self.assertTrue(remaining)
+
+    def test_idempotent(self):
+        ctx = FakeContext()
+        plugin = make_plugin(ctx)
+        result = FakeResult('第一段。\n\n第二段内容比较长一些，应该被自动分段发送出去，看起来更舒服。' * 2)
+        event = FakeEvent(result)
+        run_hook(plugin, event)
+        first = [c.text for c in result.chain]
+        sent_first = list(ctx.sent)
+        run_hook(plugin, event)
+        self.assertEqual([c.text for c in result.chain], first)
+        self.assertEqual(ctx.sent, sent_first)
+
+    def test_disabled(self):
+        ctx = FakeContext()
+        plugin = make_plugin(ctx, enabled=False)
+        result = FakeResult('"你好"')
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(result.chain[0].text, '"你好"')
+
+    def test_options_passed(self):
+        ctx = FakeContext()
+        plugin = make_plugin(ctx, convert_quotes=False, clean_markdown=False)
+        result = FakeResult('**"你好"**')
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(result.chain[0].text, '**"你好"**')
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

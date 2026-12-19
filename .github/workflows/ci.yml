@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install metadata validation dependency
+        run: python -m pip install pyyaml
+
+      - name: Syntax check
+        run: python -m compileall -q main.py formatter.py tests
+
+      - name: Unit tests (no AstrBot required)
+        run: python -m unittest discover -s tests -v
+
+      - name: Validate metadata and config schema
+        run: |
+          python - <<'PY'
+          import json
+          import pathlib
+          import yaml
+
+          root = pathlib.Path(".")
+          metadata = yaml.safe_load((root / "metadata.yaml").read_text(encoding="utf-8"))
+          schema = json.loads((root / "_conf_schema.json").read_text(encoding="utf-8"))
+
+          assert metadata["name"] == "astrbot_plugin_output_beautifier"
+          assert metadata["version"] == "1.0.0"
+          assert metadata["repo"] == "https://github.com/BYGLY/astrbot_plugin_output_beautifier"
+          assert metadata["category"] == "utility"
+          assert "aiocqhttp" in metadata["support_platforms"]
+          assert (root / "logo.png").is_file()
+          assert schema["convert_quotes"]["default"] is True
+          assert schema["split_enabled"]["default"] is True
+          assert schema["split_target_chars"]["default"] == 120
+          assert schema["split_max_segments"]["default"] == 6
+          print("metadata and schema OK")
+          PY

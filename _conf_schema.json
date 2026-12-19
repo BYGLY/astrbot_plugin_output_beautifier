@@ -1,0 +1,97 @@
+{
+  "enabled": {
+    "description": "启用 LLM 输出美化",
+    "type": "bool",
+    "default": true
+  },
+  "only_llm": {
+    "description": "只美化 LLM 回复；关闭后会处理所有插件/指令的文本结果",
+    "type": "bool",
+    "default": true,
+    "hint": "建议保持开启，避免影响其他插件的固定文案"
+  },
+  "clean_markdown": {
+    "description": "清理 Markdown 标记：去粗体/标题/斜体/行内代码反引号，并把链接转为“文字（URL）”",
+    "type": "bool",
+    "default": true,
+    "hint": "代码块、URL、HTML 标签不被改写；如果平台原生支持 Markdown 可关闭"
+  },
+  "convert_quotes": {
+    "description": "把英文直双引号 \"...\" 转为中文弯引号 “...”",
+    "type": "bool",
+    "default": true
+  },
+  "convert_single_quotes": {
+    "description": "把英文单引号 '...' 转为中文单引号 ‘...’（默认关闭，避免误伤英文缩写）",
+    "type": "bool",
+    "default": false
+  },
+  "convert_ellipsis": {
+    "description": "把 ... 或 。。。 转为中文省略号 ……",
+    "type": "bool",
+    "default": true
+  },
+  "normalize_punctuation": {
+    "description": "中文语境中的 , . ! ? : ; 和括号转全角，清理中文标点前后多余空格",
+    "type": "bool",
+    "default": true,
+    "hint": "不处理小数、版本号、时间、URL 和代码"
+  },
+  "normalize_whitespace": {
+    "description": "清理行尾空格、压缩过多空行并去掉首尾空白",
+    "type": "bool",
+    "default": true
+  },
+  "split_enabled": {
+    "description": "自动分段发送长回复",
+    "type": "bool",
+    "default": true
+  },
+  "split_paragraphs": {
+    "description": "优先按空行分段；短标题/引导语会跟随下一段，过长段落再按句子拆",
+    "type": "bool",
+    "default": true,
+    "hint": "关闭后只按句子/换行拆分，不再优先按段落"
+  },
+  "split_min_total_chars": {
+    "description": "回复少于多少字符时不自动分段",
+    "type": "int",
+    "default": 60,
+    "slider": {
+      "min": 0,
+      "max": 500,
+      "step": 10
+    }
+  },
+  "split_target_chars": {
+    "description": "每个分段的目标字符数",
+    "type": "int",
+    "default": 120,
+    "slider": {
+      "min": 40,
+      "max": 500,
+      "step": 10
+    },
+    "hint": "代码块、URL 等不可拆内容可能使分段略长"
+  },
+  "split_max_segments": {
+    "description": "一次回复最多拆成多少条消息",
+    "type": "int",
+    "default": 6,
+    "slider": {
+      "min": 1,
+      "max": 20,
+      "step": 1
+    }
+  },
+  "split_delay_ms": {
+    "description": "分段发送之间的间隔（毫秒）",
+    "type": "int",
+    "default": 250,
+    "slider": {
+      "min": 0,
+      "max": 3000,
+      "step": 50
+    }
+  }
+}

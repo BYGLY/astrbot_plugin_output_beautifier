@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# 本地与秘密配置（插件实际配置位于 AstrBot 的 data/config，不在仓库内）
+.env
+.env.*
+*.local
+config.json
+*.secret
+
+# 构建与发布产物
+build/
+dist/
+*.zip
+*.tar.gz
+
+# 日志与临时文件
+*.log
+*.tmp
+*.bak
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
