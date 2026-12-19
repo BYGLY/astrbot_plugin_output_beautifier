@@ -29,7 +29,7 @@ try:  # AstrBot 以包形式加载插件
 except ImportError:  # 方便直接作为脚本/测试模块加载
     from formatter import beautify_text, normalize_options, split_messages
 
-PLUGIN_VERSION = "1.0.0"
+PLUGIN_VERSION = "1.1.0"
 
 
 class OutputBeautifier(Star):
@@ -56,6 +56,8 @@ class OutputBeautifier(Star):
 
     def _formatter_options(self) -> dict[str, Any]:
         keys = (
+            "replace_enabled",
+            "replace_rules",
             "clean_markdown",
             "convert_quotes",
             "convert_single_quotes",
@@ -64,12 +66,18 @@ class OutputBeautifier(Star):
             "normalize_whitespace",
             "split_enabled",
             "split_paragraphs",
+            "merge_short_headings",
             "split_min_total_chars",
             "split_target_chars",
             "split_max_segments",
             "split_delay_ms",
         )
-        return normalize_options({key: self._cfg(key) for key in keys})
+        options = {key: self._cfg(key) for key in keys}
+        # 旧配置里没有 replace_rules 时使用示例规则“你=主人”；
+        # 用户显式清空（空字符串）时不替换。
+        if options.get("replace_rules") is None:
+            options["replace_rules"] = "你=主人"
+        return normalize_options(options)
 
     @staticmethod
     def _is_llm_result(result: Any) -> bool:

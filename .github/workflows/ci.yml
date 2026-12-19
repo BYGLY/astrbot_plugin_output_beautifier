@@ -48,14 +48,17 @@ jobs:
           schema = json.loads((root / "_conf_schema.json").read_text(encoding="utf-8"))
 
           assert metadata["name"] == "astrbot_plugin_output_beautifier"
-          assert metadata["version"] == "1.0.0"
+          assert metadata["version"] == "1.1.0"
           assert metadata["repo"] == "https://github.com/BYGLY/astrbot_plugin_output_beautifier"
           assert metadata["category"] == "utility"
           assert "aiocqhttp" in metadata["support_platforms"]
           assert (root / "logo.png").is_file()
           assert schema["convert_quotes"]["default"] is True
+          assert schema["replace_enabled"]["default"] is True
+          assert schema["replace_rules"]["default"] == "你=主人"
           assert schema["split_enabled"]["default"] is True
-          assert schema["split_target_chars"]["default"] == 120
-          assert schema["split_max_segments"]["default"] == 6
+          assert schema["merge_short_headings"]["default"] is False
+          assert schema["split_target_chars"]["default"] == 80
+          assert schema["split_max_segments"]["default"] == 8
           print("metadata and schema OK")
           PY

@@ -1,13 +1,14 @@
 name: astrbot_plugin_output_beautifier
 display_name: LLM 输出美化
-short_desc: 美化 LLM 回复：自动分段发送、中文弯引号、标点规范化与 Markdown 清理。
+short_desc: 美化 LLM 回复：自定义词语替换、更细的分段、中文弯引号、标点规范化与 Markdown 清理。
 desc: |
-  在 LLM 回复发送前美化文本：自动分段发送，直引号转中文弯引号，
-  省略号/标点/空格规范化，并可选清理 Markdown 标记；代码块、URL 与链接保持原样。
+  在 LLM 回复发送前美化文本：支持自定义词语替换（如“你=主人”）、
+  更细的段落/句子分段、直引号转中文弯引号、省略号/标点/空格规范化，
+  并可选清理 Markdown 标记；代码块、URL 与链接保持原样。
 
   只处理 LLM 输出（可配置），不注册聊天指令，不修改用户输入。
 author: BYGLY
-version: 1.0.0
+version: 1.1.0
 repo: https://github.com/BYGLY/astrbot_plugin_output_beautifier
 astrbot_version: ">=4.30.0,<5"
 category: utility

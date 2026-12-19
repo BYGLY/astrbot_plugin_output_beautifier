@@ -121,6 +121,8 @@ class Image:
 DEFAULT_CONFIG = {
     "enabled": True,
     "only_llm": True,
+    "replace_enabled": True,
+    "replace_rules": "你=主人",
     "clean_markdown": True,
     "convert_quotes": True,
     "convert_single_quotes": False,
@@ -129,9 +131,10 @@ DEFAULT_CONFIG = {
     "normalize_whitespace": True,
     "split_enabled": True,
     "split_paragraphs": True,
+    "merge_short_headings": False,
     "split_min_total_chars": 60,
-    "split_target_chars": 120,
-    "split_max_segments": 6,
+    "split_target_chars": 80,
+    "split_max_segments": 8,
     "split_delay_ms": 0,
 }
 
@@ -152,7 +155,7 @@ class TestHook(unittest.TestCase):
         plugin = make_plugin(ctx)
         result = FakeResult('他说："你好"...')
         run_hook(plugin, FakeEvent(result))
-        self.assertEqual(result.chain[0].text, "他说：“你好”……")
+        self.assertEqual(result.chain[0].text, "他说：“主人好”……")
         self.assertEqual(ctx.sent, [])
 
     def test_long_text_split_and_send(self):
@@ -269,10 +272,29 @@ class TestHook(unittest.TestCase):
 
     def test_options_passed(self):
         ctx = FakeContext()
-        plugin = make_plugin(ctx, convert_quotes=False, clean_markdown=False)
+        plugin = make_plugin(
+            ctx, convert_quotes=False, clean_markdown=False, replace_enabled=False
+        )
         result = FakeResult('**"你好"**')
         run_hook(plugin, FakeEvent(result))
         self.assertEqual(result.chain[0].text, '**"你好"**')
+
+    def test_replacement_rules(self):
+        ctx = FakeContext()
+        plugin = make_plugin(ctx, replace_rules="你=主人\n我=本喵")
+        result = FakeResult("你好，我是猫猫。")
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(result.chain[0].text, "主人好，本喵是猫猫。")
+
+    def test_replacement_in_split_messages(self):
+        ctx = FakeContext()
+        plugin = make_plugin(ctx, replace_rules="你=主人", split_min_total_chars=10)
+        text = "你好，今天过得怎么样？\n\n我很好，谢谢你的关心，主人！"
+        result = FakeResult(text)
+        run_hook(plugin, FakeEvent(result))
+        sent = ctx.sent[0][0] + "\n\n" + result.chain[0].text
+        self.assertIn("主人", sent)
+        self.assertNotIn("你", sent)
 
 
 if __name__ == "__main__":

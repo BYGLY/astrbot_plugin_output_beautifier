@@ -30,6 +30,8 @@ _HTML_TAG_RE = re.compile(r"</?[A-Za-z][^>\n]*>")
 _URL_RE = re.compile(r"https?://[^\s<>()\[\]\"'，。！？；：、]+")
 
 DEFAULT_OPTIONS: dict[str, Any] = {
+    "replace_enabled": True,
+    "replace_rules": "",
     "clean_markdown": True,
     "convert_quotes": True,
     "convert_single_quotes": False,
@@ -38,9 +40,10 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     "normalize_whitespace": True,
     "split_enabled": True,
     "split_paragraphs": True,
+    "merge_short_headings": False,
     "split_min_total_chars": 60,
-    "split_target_chars": 120,
-    "split_max_segments": 6,
+    "split_target_chars": 80,
+    "split_max_segments": 8,
     "split_delay_ms": 250,
 }
 
@@ -79,6 +82,11 @@ def normalize_options(options: dict[str, Any] | None = None) -> dict[str, Any]:
     result["split_target_chars"] = max(40, min(500, int(result["split_target_chars"])))
     result["split_max_segments"] = max(1, min(20, int(result["split_max_segments"])))
     result["split_delay_ms"] = max(0, min(3000, int(result["split_delay_ms"])))
+    if not isinstance(result["replace_rules"], str):
+        if isinstance(result["replace_rules"], (list, tuple)):
+            result["replace_rules"] = "\n".join(str(x) for x in result["replace_rules"])
+        else:
+            result["replace_rules"] = str(result["replace_rules"] or "")
     return result
 
 
@@ -128,6 +136,68 @@ def _restore(text: str, spans: list[str]) -> str:
 
 def _restored_len(text: str, spans: list[str]) -> int:
     return len(_restore(text, spans))
+
+
+def parse_replace_rules(raw: Any) -> list[tuple[str, str]]:
+    """解析替换规则。
+
+    每行一条：`原词=替换词`；也支持 `原词=>替换词`、`原词→替换词`、
+    `原词->替换词`。空行和以 # 开头的行忽略；按配置顺序依次执行，
+    区分大小写，按字面量替换（不是正则）。
+    """
+    if raw is None:
+        return []
+    if isinstance(raw, (list, tuple)):
+        lines = [str(item) for item in raw]
+    else:
+        lines = str(raw).splitlines()
+    rules: list[tuple[str, str]] = []
+    for line in lines:
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        source = ""
+        target = ""
+        for sep in ("=>", "→", "->", "="):
+            if sep in text:
+                source, target = text.split(sep, 1)
+                break
+        source = source.strip()
+        if not source:
+            continue
+        rules.append((source, target.strip()))
+    return rules
+
+
+def _replace_plain(segment: str, rules: list[tuple[str, str]]) -> str:
+    for source, target in rules:
+        segment = segment.replace(source, target)
+    return segment
+
+
+def _apply_replacements_protected(
+    text: str, rules: list[tuple[str, str]]
+) -> str:
+    """在保留占位符（代码/URL/HTML）的前提下执行替换。"""
+    if not rules:
+        return text
+    out: list[str] = []
+    last = 0
+    for match in TOKEN_RE.finditer(text):
+        out.append(_replace_plain(text[last : match.start()], rules))
+        out.append(match.group(0))
+        last = match.end()
+    out.append(_replace_plain(text[last:], rules))
+    return "".join(out)
+
+
+def apply_replacements(text: str, rules: Any) -> str:
+    """独立替换入口：保护代码/行内代码/URL/HTML 后做字面量替换。"""
+    parsed = parse_replace_rules(rules)
+    if not text or not parsed:
+        return text
+    protected, spans = _protect(text, strip_inline_code=False)
+    return _restore(_apply_replacements_protected(protected, parsed), spans)
 
 
 def _clean_markdown(text: str) -> str:
@@ -273,6 +343,11 @@ def beautify_text(text: str, options: dict[str, Any] | None = None) -> str:
     if opts["clean_markdown"]:
         protected = _clean_markdown(protected)
 
+    if opts["replace_enabled"]:
+        protected = _apply_replacements_protected(
+            protected, parse_replace_rules(opts["replace_rules"])
+        )
+
     if opts["convert_quotes"]:
         protected = _convert_quotes(
             protected, single=opts["convert_single_quotes"]
@@ -324,6 +399,33 @@ def _hard_split(text: str, spans: list[str], target: int) -> list[str]:
     return chunks or [text]
 
 
+_SOFT_UNIT_RE = re.compile(r".*?[，,；;、：]|.+$", re.S)
+
+
+def _split_oversize(unit: str, spans: list[str], target: int) -> list[str]:
+    """超长单句优先在逗号/分号/顿号处拆，仍然过长才按字符切。"""
+    chunks: list[str] = []
+    current = ""
+    for part in _SOFT_UNIT_RE.findall(unit):
+        if not part:
+            continue
+        if _restored_len(part, spans) > target:
+            parts = _hard_split(part, spans, target)
+        else:
+            parts = [part]
+        for piece in parts:
+            if not current:
+                current = piece
+            elif _restored_len(current + piece, spans) <= target:
+                current += piece
+            else:
+                chunks.append(current)
+                current = piece
+    if current:
+        chunks.append(current)
+    return chunks or [unit]
+
+
 def _split_block(block: str, spans: list[str], target: int) -> list[str]:
     if _restored_len(block, spans) <= target:
         return [block]
@@ -339,7 +441,10 @@ def _split_block(block: str, spans: list[str], target: int) -> list[str]:
     chunks: list[str] = []
     current = ""
     for unit in _split_units(block):
-        parts = [unit] if _restored_len(unit, spans) <= target else _hard_split(unit, spans, target)
+        if _restored_len(unit, spans) <= target:
+            parts = [unit]
+        else:
+            parts = _split_oversize(unit, spans, target)
         for part in parts:
             if not current:
                 current = part
@@ -404,14 +509,16 @@ def split_messages(
             for block in re.split(r"\n[ \t]*\n+", protected)
             if block.strip()
         ]
-        # 标题/引导语短段落跟着下一段，避免“标题”单独占一条消息。
-        merged_blocks: list[str] = []
-        for block in blocks:
-            if merged_blocks and _looks_like_heading(merged_blocks[-1]):
-                merged_blocks[-1] = merged_blocks[-1] + "\n\n" + block
-            else:
-                merged_blocks.append(block)
-        blocks = merged_blocks
+        # 默认每个段落独立成条；只有显式开启 merge_short_headings 时，
+        # 才把短标题/引导语和下一段合并（旧行为）。
+        if opts["merge_short_headings"]:
+            merged_blocks: list[str] = []
+            for block in blocks:
+                if merged_blocks and _looks_like_heading(merged_blocks[-1]):
+                    merged_blocks[-1] = merged_blocks[-1] + "\n\n" + block
+                else:
+                    merged_blocks.append(block)
+            blocks = merged_blocks
     else:
         blocks = [protected.strip()]
 

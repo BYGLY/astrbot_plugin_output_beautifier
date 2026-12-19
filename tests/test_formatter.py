@@ -9,7 +9,13 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from formatter import beautify_text, normalize_options, split_messages  # noqa: E402
+from formatter import (  # noqa: E402
+    apply_replacements,
+    beautify_text,
+    normalize_options,
+    parse_replace_rules,
+    split_messages,
+)
 
 
 class TestQuotes(unittest.TestCase):
@@ -57,6 +63,55 @@ class TestQuotes(unittest.TestCase):
     def test_english_apostrophe_not_single_quote(self):
         out = beautify_text("Don't stop, it's fine.", {"convert_single_quotes": True})
         self.assertEqual(out, "Don't stop, it's fine.")
+
+
+class TestReplacement(unittest.TestCase):
+    def test_basic_replacement(self):
+        out = beautify_text('你好，"你"', {"replace_rules": "你=主人"})
+        self.assertEqual(out, "主人好，“主人”")
+
+    def test_parse_rule_formats(self):
+        rules = parse_replace_rules(
+            "# 注释\n\n你=主人\n我=>本喵\n他→TA\n她->她\n=空源\n"
+        )
+        self.assertEqual(
+            rules,
+            [("你", "主人"), ("我", "本喵"), ("他", "TA"), ("她", "她")],
+        )
+
+    def test_multiple_rules_and_order(self):
+        out = beautify_text(
+            "我帮你看，他说你好。",
+            {"replace_rules": "我=>本喵\n你→主人\n他->TA"},
+        )
+        self.assertEqual(out, "本喵帮主人看，TA说主人好。")
+
+    def test_sequential_replacements(self):
+        out = beautify_text("你好", {"replace_rules": "你=主人\n主人=大人"})
+        self.assertEqual(out, "大人好")
+
+    def test_replacement_target_is_beautified(self):
+        out = beautify_text("你好", {"replace_rules": '你="主人"'})
+        self.assertEqual(out, "“主人”好")
+
+    def test_code_and_url_protected(self):
+        text = '代码 `你` 和 "你" https://example.com/你'
+        out = beautify_text(text, {"replace_rules": "你=主人"})
+        self.assertEqual(out, "代码 你 和 “主人” https://example.com/你")
+
+    def test_apply_replacements_standalone(self):
+        out = apply_replacements("你 `你` https://example.com/你", "你=主人")
+        self.assertEqual(out, "主人 `你` https://example.com/你")
+
+    def test_replace_disabled(self):
+        out = beautify_text(
+            "你好", {"replace_enabled": False, "replace_rules": "你=主人"}
+        )
+        self.assertEqual(out, "你好")
+
+    def test_empty_rules(self):
+        out = beautify_text("你好", {"replace_rules": ""})
+        self.assertEqual(out, "你好")
 
 
 class TestEllipsisAndPunctuation(unittest.TestCase):
@@ -150,7 +205,7 @@ class TestSplit(unittest.TestCase):
         self.assertGreaterEqual(len(segments), 2)
         self.assertEqual("".join(segments), text)
         for seg in segments:
-            self.assertLessEqual(len(seg), 120)
+            self.assertLessEqual(len(seg), 80)
 
     def test_code_block_not_split(self):
         text = (
@@ -159,11 +214,13 @@ class TestSplit(unittest.TestCase):
             "然后解释一下代码的作用，这是一段比较长的解释文字。它应该被单独分成一条消息，而不是被拆开。"
         )
         segments = split_messages(text)
-        self.assertEqual(len(segments), 2)
+        # 默认每个段落独立成条：引导语 / 代码块 / 解释
+        self.assertEqual(len(segments), 3)
         code_segment = next(seg for seg in segments if "```python" in seg)
         self.assertIn("for i in range(10):", code_segment)
         self.assertIn("    print(i)", code_segment)
         self.assertTrue(code_segment.rstrip().endswith("```"))
+        self.assertEqual(segments[0], "先看这段代码：")
 
     def test_url_never_split(self):
         sentence = "访问 https://example.com/very/long/path?with=query&and=more 获取更多信息。"
@@ -180,10 +237,57 @@ class TestSplit(unittest.TestCase):
             "最后一段总结一下，内容稍微长一点点。"
         )
         cleaned = beautify_text(text)
-        segments = split_messages(cleaned)
+        # 旧行为：开启 merge_short_headings 后，标题/小节跟随下一段
+        segments = split_messages(cleaned, {"merge_short_headings": True})
         self.assertEqual(len(segments), 3)
         self.assertTrue(segments[0].startswith("标题一\n\n"))
         self.assertTrue(segments[1].startswith("小节\n- 项目1"))
+
+    def test_paragraphs_split_by_default(self):
+        text = (
+            "**标题一**\n\n这是第一段，包含\"引号\"和英文...\n\n"
+            "### 小节\n- 项目1\n- 项目2\n- 项目3\n\n"
+            "最后一段总结一下，内容稍微长一点点。"
+        )
+        segments = split_messages(beautify_text(text))
+        # 默认每个段落独立成条，不再把标题/引导语自动粘到下一段
+        self.assertEqual(len(segments), 4)
+        self.assertEqual(segments[0], "标题一")
+        self.assertTrue(segments[1].startswith("这是第一段"))
+        self.assertTrue(segments[2].startswith("小节"))
+        self.assertTrue(segments[3].startswith("最后一段"))
+
+    def test_first_paragraph_not_merged(self):
+        text = (
+            "喵~“325”是《明日方舟》圈的翻车梗喵🐱\n\n"
+            "出处：2024年3月11日，主播参加“仙术杯”第五届（集成战略肉鸽比赛），"
+            "在第三层关底暴毙，结算只有325分喵，低得离谱，于是“325”就成了梗了喵。"
+        )
+        segments = split_messages(beautify_text(text))
+        self.assertGreaterEqual(len(segments), 2)
+        self.assertEqual(segments[0], "喵~“325”是《明日方舟》圈的翻车梗喵🐱")
+
+    def test_long_explanation_split_by_sentence_or_comma(self):
+        text = (
+            "用法：谁翻车、低分、拉胯，就刷“325”；还有“苦也，这也言周”（ZC姓周）、"
+            "“325大学”（凌晨3:25）这些衍生词喵；官方还专门给能天使模组加了325点血来玩梗喵🐱"
+        )
+        segments = split_messages(beautify_text(text))
+        self.assertGreaterEqual(len(segments), 2)
+        self.assertEqual("".join(segments), text)
+        for seg in segments:
+            self.assertLessEqual(len(seg), 80)
+
+    def test_overlong_single_sentence_prefers_comma(self):
+        text = (
+            "这是一句没有任何句号但是有逗号，而且非常非常长，需要拆成多条消息发送，"
+            "否则会看起来很累，所以应该优先在逗号处断开，而不是把词从中间硬切开，"
+            "这样才能保证每条消息读起来都比较自然舒服。"
+        )
+        segments = split_messages(text)
+        self.assertGreaterEqual(len(segments), 2)
+        self.assertEqual("".join(segments), text)
+        self.assertTrue(segments[0].endswith(("，", ",", "；", ";", "、", "：", ":")))
 
     def test_max_segments(self):
         text = "\n\n".join(f"这是第{i}段，内容足够长，用来测试分段合并逻辑。" for i in range(1, 11))
@@ -210,6 +314,12 @@ class TestSplit(unittest.TestCase):
         self.assertEqual(opts["split_max_segments"], 20)
         self.assertTrue(opts["split_enabled"])
         self.assertEqual(opts["split_min_total_chars"], 60)
+        self.assertFalse(opts["merge_short_headings"])
+        self.assertTrue(opts["replace_enabled"])
+        self.assertEqual(opts["replace_rules"], "")
+        self.assertEqual(opts["split_target_chars"], 40)
+        self.assertEqual(normalize_options()["split_target_chars"], 80)
+        self.assertEqual(normalize_options()["split_max_segments"], 8)
 
 
 if __name__ == "__main__":
