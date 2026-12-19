@@ -42,7 +42,6 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     "split_enabled": True,
     "split_paragraphs": True,
     "split_by_sections": True,
-    "split_respect_paragraphs": False,
     "merge_short_headings": False,
     "split_min_total_chars": 60,
     "split_target_chars": 500,
@@ -587,9 +586,7 @@ def _looks_like_heading(block: str) -> bool:
 _LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+•]\s+|\d+[.)、]\s+|>\s*|\|)")
 
 
-def _group_sections(
-    protected: str, *, respect_paragraphs: bool = False
-) -> list[str]:
+def _group_sections(protected: str) -> list[str]:
     """按“标题 + 条目/解释”的逻辑章节分组，而不是按字数乱切。
 
     规则：
@@ -597,15 +594,12 @@ def _group_sections(
     - 标题后的列表条目（可跨空行）全部归入该章节；
     - 第一段若是引导语，永远独立成条，不粘到后面的“基本盘”等章节；
     - 列表结束后的解释/总结段落另起一节；连续的说明段落归入同一节；
-    - 标题后直接跟说明（非列表）时，非首节会归入该标题章节；
-    - respect_paragraphs=True（LLM 润色结果）：空行是模型给出的明确分段边界，
-      连续的说明段落也按空行拆开；否则连续说明段落会合并。
+    - 标题后直接跟说明（非列表）时，非首节会归入该标题章节。
     """
     sections: list[str] = []
     current: list[str] = []
     heading_only = False
     has_list = False
-    prev_blank = True
 
     def finish() -> None:
         nonlocal current, heading_only, has_list
@@ -623,7 +617,6 @@ def _group_sections(
         if not stripped:
             if current:
                 current.append("")
-            prev_blank = True
             continue
 
         is_list = bool(_LIST_ITEM_RE.match(stripped))
@@ -645,8 +638,7 @@ def _group_sections(
             elif has_list:
                 start_new = True
             else:
-                # 连续说明段落：默认合并；LLM 润色模式下尊重空行分段。
-                start_new = respect_paragraphs and prev_blank
+                start_new = False
 
         if start_new:
             finish()
@@ -658,7 +650,6 @@ def _group_sections(
             heading_only = False
         if is_list:
             has_list = True
-        prev_blank = False
 
     finish()
     return sections
@@ -695,10 +686,7 @@ def split_messages(
 
     if opts["split_paragraphs"] and opts["split_by_sections"]:
         # 章节模式：按标题/条目/解释的逻辑结构分段，保留完整介绍/解释/引用资料。
-        sections = _group_sections(
-            protected,
-            respect_paragraphs=bool(opts.get("split_respect_paragraphs", False)),
-        )
+        sections = _group_sections(protected)
         if opts["merge_short_headings"]:
             merged_sections: list[str] = []
             for section in sections:
@@ -738,3 +726,24 @@ def split_messages(
     if len(restored) <= 1:
         return [text]
     return restored
+
+
+def split_llm_segments(text: str) -> list[str]:
+    """按润色模型自己给出的空行分段直接切分，不再走自动分段规则。
+
+    - 空行（可含空格/制表符）就是润色模型给出的分段边界；
+    - 不再按字数、章节标题、最小/最大分段数做二次切分或合并；
+    - 代码块内部的空行不会被切开（代码块作为整体占位符保护）；
+    - 没有空行时返回单条，即使文本很长也不再自动拆。
+    """
+    if not text or not text.strip():
+        return []
+    protected, spans = _protect(text, strip_inline_code=False)
+    parts = [
+        part.strip()
+        for part in re.split(r"\n[ \t]*\n+", protected)
+        if part.strip()
+    ]
+    restored = [_restore(part, spans).strip() for part in parts]
+    restored = [part for part in restored if part]
+    return restored or [text.strip()]

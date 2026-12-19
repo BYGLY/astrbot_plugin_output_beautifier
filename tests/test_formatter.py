@@ -15,6 +15,7 @@ from formatter import (  # noqa: E402
     normalize_options,
     parse_replace_rules,
     pick_split_delay_ms,
+    split_llm_segments,
     split_messages,
 )
 
@@ -427,23 +428,31 @@ class TestSplit(unittest.TestCase):
         self.assertIn("以上就是基本介绍", segments[1])
         self.assertIn("如果还想了解其他内容", segments[1])
 
-    def test_respect_paragraphs_for_llm_output(self):
+    def test_split_llm_segments_uses_blank_lines_directly(self):
         text = (
             "桂林今天雨夹雪转多云，1～4℃，北风3～4级喵。\n\n"
             "这边很冷，主人记得穿厚点，出门要小心路滑喵。"
         )
-        # 普通模式下连续说明段落合并（不按字数乱切）
-        self.assertEqual(
-            split_messages(text, {"split_min_total_chars": 10}), [text]
-        )
-        # LLM 润色模式下，空行是模型给出的明确分段边界
-        segments = split_messages(
-            text,
-            {"split_min_total_chars": 10, "split_respect_paragraphs": True},
-        )
+        segments = split_llm_segments(text)
         self.assertEqual(len(segments), 2)
         self.assertEqual(segments[0], "桂林今天雨夹雪转多云，1～4℃，北风3～4级喵。")
         self.assertEqual(segments[1], "这边很冷，主人记得穿厚点，出门要小心路滑喵。")
+
+    def test_split_llm_segments_ignores_auto_rules(self):
+        # 少于 split_min_total_chars 也按模型空行发；9 段也不合并/不按 max 限制
+        text = "\n\n".join(f"第{i}段。" for i in range(1, 10))
+        self.assertEqual(len(split_llm_segments(text)), 9)
+        # 单段再长也不按 split_target_chars 自动拆
+        long_paragraph = "这是一段没有任何空行的长文字。" * 30
+        self.assertEqual(split_llm_segments(long_paragraph), [long_paragraph])
+
+    def test_split_llm_segments_keeps_code_block_intact(self):
+        text = "先看代码：\n\n```python\nprint('a')\n\nprint('b')\n```\n\n然后解释一下。"
+        segments = split_llm_segments(text)
+        self.assertEqual(len(segments), 3)
+        self.assertEqual(segments[0], "先看代码：")
+        self.assertIn("print('a')\n\nprint('b')", segments[1])
+        self.assertEqual(segments[2], "然后解释一下。")
 
     def test_options_normalization(self):
         opts = normalize_options({"split_target_chars": 1, "split_max_segments": 999})

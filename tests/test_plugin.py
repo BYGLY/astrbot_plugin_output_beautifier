@@ -399,6 +399,75 @@ class TestHook(unittest.TestCase):
             all_messages[1], "这边很冷，主人记得穿厚点，出门要小心路滑喵。"
         )
 
+    def test_llm_polish_uses_llm_segments_without_auto_rules(self):
+        reply = "\n\n".join(f"第{i}段。" for i in range(1, 10))
+        provider = FakeProvider(reply=reply)
+        ctx = FakeContext(providers={"cheap": provider})
+        plugin = make_plugin(
+            ctx,
+            llm_polish_enabled=True,
+            llm_polish_provider_id="cheap",
+            llm_polish_always=True,
+            split_max_segments=3,
+            split_target_chars=40,
+            split_min_total_chars=60,
+            split_delay_min_ms=0,
+            split_delay_max_ms=0,
+        )
+        original = "原来的回复内容比较长，包含多个句子。第二句话也在这里，用来测试润色。"
+        result = FakeResult(original)
+        run_hook(plugin, FakeEvent(result))
+        all_messages = [item[0] for item in ctx.sent] + [result.chain[0].text]
+        # 润色后直接按 LLM 的 9 个空行分段发送：不合并到 max_segments=3、
+        # 不因 min_total=60 合并、也不按 target=40 再拆。
+        self.assertEqual(len(all_messages), 9)
+        self.assertEqual(all_messages[0], "第1段。")
+        self.assertEqual(all_messages[-1], "第9段。")
+
+    def test_llm_polish_single_paragraph_not_auto_split(self):
+        reply = (
+            "第一句话比较长一些，包含了足够多的内容。"
+            "第二句话也比较长一些，继续补充说明。"
+            "第三句话还在这里，用来测试长段落不会被自动拆分。"
+        )
+        provider = FakeProvider(reply=reply)
+        ctx = FakeContext(providers={"cheap": provider})
+        plugin = make_plugin(
+            ctx,
+            llm_polish_enabled=True,
+            llm_polish_provider_id="cheap",
+            llm_polish_always=True,
+            split_target_chars=40,
+            split_min_total_chars=1,
+            split_delay_min_ms=0,
+            split_delay_max_ms=0,
+        )
+        original = "桂林今天雨夹雪转多云。这边很冷，出门要小心路滑喵。"
+        result = FakeResult(original)
+        run_hook(plugin, FakeEvent(result))
+        # LLM 只给了一段（没有空行），不再走自动分段按长度切
+        self.assertEqual(ctx.sent, [])
+        self.assertEqual(result.chain[0].text, reply)
+
+    def test_llm_polish_split_disabled_sends_single(self):
+        reply = "第一段。\n\n第二段。"
+        provider = FakeProvider(reply=reply)
+        ctx = FakeContext(providers={"cheap": provider})
+        plugin = make_plugin(
+            ctx,
+            llm_polish_enabled=True,
+            llm_polish_provider_id="cheap",
+            llm_polish_always=True,
+            llm_polish_min_chars=0,
+            split_enabled=False,
+            split_delay_min_ms=0,
+            split_delay_max_ms=0,
+        )
+        result = FakeResult(reply)
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(ctx.sent, [])
+        self.assertEqual(result.chain[0].text, reply)
+
     def test_llm_polish_auto_skips_structured_sections(self):
         provider = FakeProvider(reply="不应该被调用")
         ctx = FakeContext(providers={"cheap": provider})

@@ -30,6 +30,7 @@ try:  # AstrBot 以包形式加载插件
         beautify_text,
         normalize_options,
         pick_split_delay_ms,
+        split_llm_segments,
         split_messages,
     )
 except ImportError:  # 方便直接作为脚本/测试模块加载
@@ -37,10 +38,11 @@ except ImportError:  # 方便直接作为脚本/测试模块加载
         beautify_text,
         normalize_options,
         pick_split_delay_ms,
+        split_llm_segments,
         split_messages,
     )
 
-PLUGIN_VERSION = "1.4.0"
+PLUGIN_VERSION = "1.4.1"
 
 # LLM 润色：只发一次、无历史上下文、输入/输出都尽量短。
 LLM_POLISH_SYSTEM_PROMPT = (
@@ -429,12 +431,12 @@ class OutputBeautifier(Star):
                         polished_cleaned = beautify_text(polished, options)
                         if polished_cleaned.strip():
                             cleaned = polished_cleaned
-                            split_options = dict(options)
-                            # 润色模型输出的空行就是明确的分段边界，直接尊重它；
-                            # 即使原回复很短（例如 50 字天气提醒）也按模型分段发送。
-                            split_options["split_respect_paragraphs"] = True
-                            split_options["split_min_total_chars"] = 0
-                            segments = split_messages(cleaned, split_options)
+                            # 润色成功：直接按润色模型给出的空行分段发送，
+                            # 不再走章节识别/字数/最大分段等自动分段规则。
+                            if options.get("split_enabled", True):
+                                segments = split_llm_segments(cleaned)
+                            else:
+                                segments = [cleaned]
 
                 if len(segments) > 1:
                     sent = await self._send_preceding(event, segments, options)
