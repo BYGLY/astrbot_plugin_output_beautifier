@@ -16,10 +16,35 @@
     "default": true
   },
   "replace_rules": {
-    "description": "自定义替换规则，每行一条：原词=替换词",
-    "type": "text",
-    "default": "你=主人",
-    "hint": "支持 原词=替换词、原词=>替换词、原词→替换词、原词->替换词；空行和 # 开头的行忽略；按顺序字面量替换；代码块/行内代码/URL/HTML 不替换"
+    "description": "文本替换规则",
+    "hint": "在分段前执行文本替换。支持 \\n（换行）\\t（制表符）\\s（空格）。",
+    "type": "template_list",
+    "default": [
+      {
+        "__template_key": "replace_rule",
+        "find": "你",
+        "replace": "主人"
+      }
+    ],
+    "templates": {
+      "replace_rule": {
+        "name": "替换规则",
+        "items": {
+          "find": {
+            "description": "查找文本",
+            "hint": "要查找的文本。",
+            "type": "string",
+            "default": ""
+          },
+          "replace": {
+            "description": "替换为",
+            "hint": "替换后的文本。留空则为删除。",
+            "type": "string",
+            "default": ""
+          }
+        }
+      }
+    }
   },
   "clean_markdown": {
     "description": "清理 Markdown 标记：去粗体/标题/斜体/行内代码反引号，并把链接转为“文字（URL）”",

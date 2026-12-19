@@ -31,7 +31,7 @@ _URL_RE = re.compile(r"https?://[^\s<>()\[\]\"'，。！？；：、]+")
 
 DEFAULT_OPTIONS: dict[str, Any] = {
     "replace_enabled": True,
-    "replace_rules": "",
+    "replace_rules": [],
     "clean_markdown": True,
     "convert_quotes": True,
     "convert_single_quotes": False,
@@ -82,11 +82,8 @@ def normalize_options(options: dict[str, Any] | None = None) -> dict[str, Any]:
     result["split_target_chars"] = max(40, min(500, int(result["split_target_chars"])))
     result["split_max_segments"] = max(1, min(20, int(result["split_max_segments"])))
     result["split_delay_ms"] = max(0, min(3000, int(result["split_delay_ms"])))
-    if not isinstance(result["replace_rules"], str):
-        if isinstance(result["replace_rules"], (list, tuple)):
-            result["replace_rules"] = "\n".join(str(x) for x in result["replace_rules"])
-        else:
-            result["replace_rules"] = str(result["replace_rules"] or "")
+    if not isinstance(result["replace_rules"], (str, list, tuple)):
+        result["replace_rules"] = str(result["replace_rules"] or "")
     return result
 
 
@@ -138,21 +135,18 @@ def _restored_len(text: str, spans: list[str]) -> int:
     return len(_restore(text, spans))
 
 
-def parse_replace_rules(raw: Any) -> list[tuple[str, str]]:
-    """解析替换规则。
+_RULE_ESCAPE_RE = re.compile(r"\\([nts\\])")
 
-    每行一条：`原词=替换词`；也支持 `原词=>替换词`、`原词→替换词`、
-    `原词->替换词`。空行和以 # 开头的行忽略；按配置顺序依次执行，
-    区分大小写，按字面量替换（不是正则）。
-    """
-    if raw is None:
-        return []
-    if isinstance(raw, (list, tuple)):
-        lines = [str(item) for item in raw]
-    else:
-        lines = str(raw).splitlines()
+
+def _decode_rule_text(value: str) -> str:
+    """解码替换规则里的 \\n / \\t / \\s / \\\\ 转义。"""
+    mapping = {"n": "\n", "t": "\t", "s": " ", "\\": "\\"}
+    return _RULE_ESCAPE_RE.sub(lambda m: mapping[m.group(1)], value)
+
+
+def _parse_rule_lines(raw: str) -> list[tuple[str, str]]:
     rules: list[tuple[str, str]] = []
-    for line in lines:
+    for line in raw.splitlines():
         text = line.strip()
         if not text or text.startswith("#"):
             continue
@@ -165,8 +159,43 @@ def parse_replace_rules(raw: Any) -> list[tuple[str, str]]:
         source = source.strip()
         if not source:
             continue
-        rules.append((source, target.strip()))
+        rules.append(
+            (_decode_rule_text(source), _decode_rule_text(target.strip()))
+        )
     return rules
+
+
+def parse_replace_rules(raw: Any) -> list[tuple[str, str]]:
+    """解析替换规则。
+
+    支持两种格式：
+
+    1. 新版 WebUI 的 template_list（列表项为 ``{"find": ..., "replace": ...}``）；
+    2. 旧版文本规则：每行 ``原词=替换词``，也支持 ``=>``、``→``、``->``。
+
+    值里的 ``\\n``、``\\t``、``\\s`` 会被解码为换行、制表符、空格；
+    按配置顺序依次执行，区分大小写，按字面量替换（不是正则）。
+    """
+    if raw is None:
+        return []
+    if isinstance(raw, (list, tuple)):
+        rules: list[tuple[str, str]] = []
+        for item in raw:
+            if isinstance(item, dict):
+                find = item.get("find")
+                if find is None:
+                    find = item.get("source", "")
+                replace = item.get("replace")
+                if replace is None:
+                    replace = item.get("target", "")
+                source_text = _decode_rule_text(str(find or ""))
+                target_text = _decode_rule_text(str(replace or ""))
+                if source_text:
+                    rules.append((source_text, target_text))
+            else:
+                rules.extend(_parse_rule_lines(str(item)))
+        return rules
+    return _parse_rule_lines(str(raw))
 
 
 def _replace_plain(segment: str, rules: list[tuple[str, str]]) -> str:

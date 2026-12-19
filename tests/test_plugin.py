@@ -122,7 +122,9 @@ DEFAULT_CONFIG = {
     "enabled": True,
     "only_llm": True,
     "replace_enabled": True,
-    "replace_rules": "你=主人",
+    "replace_rules": [
+        {"__template_key": "replace_rule", "find": "你", "replace": "主人"}
+    ],
     "clean_markdown": True,
     "convert_quotes": True,
     "convert_single_quotes": False,
@@ -281,6 +283,19 @@ class TestHook(unittest.TestCase):
 
     def test_replacement_rules(self):
         ctx = FakeContext()
+        plugin = make_plugin(
+            ctx,
+            replace_rules=[
+                {"__template_key": "replace_rule", "find": "你", "replace": "主人"},
+                {"__template_key": "replace_rule", "find": "我", "replace": "本喵"},
+            ],
+        )
+        result = FakeResult("你好，我是猫猫。")
+        run_hook(plugin, FakeEvent(result))
+        self.assertEqual(result.chain[0].text, "主人好，本喵是猫猫。")
+
+    def test_legacy_string_rules_still_supported(self):
+        ctx = FakeContext()
         plugin = make_plugin(ctx, replace_rules="你=主人\n我=本喵")
         result = FakeResult("你好，我是猫猫。")
         run_hook(plugin, FakeEvent(result))
@@ -288,7 +303,7 @@ class TestHook(unittest.TestCase):
 
     def test_replacement_in_split_messages(self):
         ctx = FakeContext()
-        plugin = make_plugin(ctx, replace_rules="你=主人", split_min_total_chars=10)
+        plugin = make_plugin(ctx, split_min_total_chars=10)
         text = "你好，今天过得怎么样？\n\n我很好，谢谢你的关心，主人！"
         result = FakeResult(text)
         run_hook(plugin, FakeEvent(result))

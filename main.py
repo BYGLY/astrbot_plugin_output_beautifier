@@ -29,7 +29,7 @@ try:  # AstrBot 以包形式加载插件
 except ImportError:  # 方便直接作为脚本/测试模块加载
     from formatter import beautify_text, normalize_options, split_messages
 
-PLUGIN_VERSION = "1.1.0"
+PLUGIN_VERSION = "1.1.1"
 
 
 class OutputBeautifier(Star):
@@ -74,9 +74,11 @@ class OutputBeautifier(Star):
         )
         options = {key: self._cfg(key) for key in keys}
         # 旧配置里没有 replace_rules 时使用示例规则“你=主人”；
-        # 用户显式清空（空字符串）时不替换。
+        # 兼容旧版字符串规则、支持新版 WebUI template_list。
         if options.get("replace_rules") is None:
-            options["replace_rules"] = "你=主人"
+            options["replace_rules"] = [
+                {"__template_key": "replace_rule", "find": "你", "replace": "主人"}
+            ]
         return normalize_options(options)
 
     @staticmethod

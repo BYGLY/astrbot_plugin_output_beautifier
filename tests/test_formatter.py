@@ -79,6 +79,51 @@ class TestReplacement(unittest.TestCase):
             [("你", "主人"), ("我", "本喵"), ("他", "TA"), ("她", "她")],
         )
 
+    def test_template_list_rules(self):
+        rules = parse_replace_rules(
+            [
+                {"__template_key": "replace_rule", "find": "你", "replace": "主人"},
+                {"__template_key": "replace_rule", "find": "我", "replace": ""},
+            ]
+        )
+        self.assertEqual(rules, [("你", "主人"), ("我", "")])
+
+    def test_rule_escapes(self):
+        rules = parse_replace_rules(
+            [
+                {"find": "\\n", "replace": " / "},
+                {"find": "\\t", "replace": "    "},
+                {"find": "\\s", "replace": " "},
+            ]
+        )
+        self.assertEqual(rules, [("\n", " / "), ("\t", "    "), (" ", " ")])
+
+    def test_template_rule_in_beautify(self):
+        out = beautify_text(
+            '你好，"你"',
+            {
+                "replace_rules": [
+                    {"__template_key": "replace_rule", "find": "你", "replace": "主人"}
+                ]
+            },
+        )
+        self.assertEqual(out, "主人好，“主人”")
+
+    def test_replace_newline_before_split(self):
+        out = beautify_text(
+            "第一句。第二句。",
+            {"replace_rules": [{"find": "。", "replace": "\\n\\n"}]},
+        )
+        self.assertEqual(out, "第一句\n\n第二句")
+        segments = split_messages(
+            out,
+            {
+                "replace_rules": [],
+                "split_min_total_chars": 1,
+            },
+        )
+        self.assertGreaterEqual(len(segments), 2)
+
     def test_multiple_rules_and_order(self):
         out = beautify_text(
             "我帮你看，他说你好。",
@@ -316,7 +361,7 @@ class TestSplit(unittest.TestCase):
         self.assertEqual(opts["split_min_total_chars"], 60)
         self.assertFalse(opts["merge_short_headings"])
         self.assertTrue(opts["replace_enabled"])
-        self.assertEqual(opts["replace_rules"], "")
+        self.assertEqual(opts["replace_rules"], [])
         self.assertEqual(opts["split_target_chars"], 40)
         self.assertEqual(normalize_options()["split_target_chars"], 80)
         self.assertEqual(normalize_options()["split_max_segments"], 8)
