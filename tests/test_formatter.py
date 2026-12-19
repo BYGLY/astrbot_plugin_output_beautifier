@@ -371,8 +371,25 @@ class TestSplit(unittest.TestCase):
         opts = normalize_options({"split_delay_min_ms": 800, "split_delay_max_ms": 300})
         self.assertEqual(opts["split_delay_min_ms"], 300)
         self.assertEqual(opts["split_delay_max_ms"], 800)
-        self.assertEqual(normalize_options()["split_delay_min_ms"], 250)
-        self.assertEqual(normalize_options()["split_delay_max_ms"], 500)
+        self.assertEqual(normalize_options()["split_delay_min_ms"], 2000)
+        self.assertEqual(normalize_options()["split_delay_max_ms"], 10000)
+
+    def test_large_human_like_delay_range(self):
+        opts = normalize_options(
+            {"split_delay_min_ms": 3000, "split_delay_max_ms": 15000}
+        )
+        self.assertEqual(opts["split_delay_min_ms"], 3000)
+        self.assertEqual(opts["split_delay_max_ms"], 15000)
+        for _ in range(50):
+            delay = pick_split_delay_ms(opts)
+            self.assertGreaterEqual(delay, 3000)
+            self.assertLessEqual(delay, 15000)
+        # 上限为 60 秒，超过时夹到 60000
+        opts = normalize_options(
+            {"split_delay_min_ms": 5000, "split_delay_max_ms": 70000}
+        )
+        self.assertEqual(opts["split_delay_min_ms"], 5000)
+        self.assertEqual(opts["split_delay_max_ms"], 60000)
 
     def test_legacy_delay_becomes_fixed_range(self):
         opts = normalize_options({"split_delay_ms": 123})

@@ -39,7 +39,7 @@ except ImportError:  # 方便直接作为脚本/测试模块加载
         split_messages,
     )
 
-PLUGIN_VERSION = "1.1.2"
+PLUGIN_VERSION = "1.1.3"
 
 
 class OutputBeautifier(Star):

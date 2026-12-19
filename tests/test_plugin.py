@@ -209,6 +209,15 @@ class TestHook(unittest.TestCase):
         self.assertEqual(picker.call_count, 2)
         self.assertEqual(sleeps, [0.1, 0.7])
 
+    def test_human_like_large_delay_range(self):
+        ctx = FakeContext()
+        plugin = make_plugin(
+            ctx, split_delay_min_ms=3000, split_delay_max_ms=15000
+        )
+        opts = plugin._formatter_options()
+        self.assertEqual(opts["split_delay_min_ms"], 3000)
+        self.assertEqual(opts["split_delay_max_ms"], 15000)
+
     def test_legacy_fixed_delay_fallback(self):
         ctx = FakeContext()
         # 没有 min/max 时，旧 split_delay_ms 作为 min=max 使用

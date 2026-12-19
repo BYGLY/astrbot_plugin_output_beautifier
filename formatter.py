@@ -45,10 +45,14 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     "split_min_total_chars": 60,
     "split_target_chars": 80,
     "split_max_segments": 8,
-    "split_delay_min_ms": 250,
-    "split_delay_max_ms": 500,
-    "split_delay_ms": 250,  # 旧版固定间隔，仅作兼容回退
+    "split_delay_min_ms": 2000,
+    "split_delay_max_ms": 10000,
+    "split_delay_ms": 2000,  # 旧版固定间隔，仅作兼容回退
 }
+
+# 单段之间的最大可配置间隔：60 秒。
+# 真人节奏可以设到 3-10 秒甚至更久，不要限制在 3 秒内。
+MAX_SPLIT_DELAY_MS = 60000
 
 
 def _as_bool(value: Any, default: bool) -> bool:
@@ -89,16 +93,18 @@ def normalize_options(options: dict[str, Any] | None = None) -> dict[str, Any]:
     legacy_delay = raw.get("split_delay_ms") if isinstance(raw, dict) else None
     if legacy_delay is not None:
         if raw.get("split_delay_min_ms") is None:
-            result["split_delay_min_ms"] = _as_int(legacy_delay, 250)
+            result["split_delay_min_ms"] = _as_int(legacy_delay, 2000)
         if raw.get("split_delay_max_ms") is None:
-            result["split_delay_max_ms"] = _as_int(legacy_delay, 250)
-    delay_min = max(0, min(3000, int(result["split_delay_min_ms"])))
-    delay_max = max(0, min(3000, int(result["split_delay_max_ms"])))
+            result["split_delay_max_ms"] = _as_int(legacy_delay, 2000)
+    delay_min = max(0, min(MAX_SPLIT_DELAY_MS, int(result["split_delay_min_ms"])))
+    delay_max = max(0, min(MAX_SPLIT_DELAY_MS, int(result["split_delay_max_ms"])))
     if delay_max < delay_min:
         delay_min, delay_max = delay_max, delay_min
     result["split_delay_min_ms"] = delay_min
     result["split_delay_max_ms"] = delay_max
-    result["split_delay_ms"] = max(0, min(3000, int(result["split_delay_ms"])))
+    result["split_delay_ms"] = max(
+        0, min(MAX_SPLIT_DELAY_MS, int(result["split_delay_ms"]))
+    )
 
     if not isinstance(result["replace_rules"], (str, list, tuple)):
         result["replace_rules"] = str(result["replace_rules"] or "")
